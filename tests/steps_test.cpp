@@ -104,7 +104,7 @@ int main() {
   see("runs out", ST_RUNOUT, ST_PAUSED, .3, true, U("paused", 0, "extruder2", 60, 220, ",\"exception\":{\"message\":\"e2_filament runout\"}"));
   see("loading a new spool", ST_LOAD, ST_PAUSED, .3, true, U("paused", 133, "extruder2", 60, 220, ",\"exception\":{\"message\":\"e2_filament runout\"}"));
   see("paused by hand", -1, ST_PAUSED, .3, true, U("paused", 0, "extruder2", 60, 220, ",\"exception\":{}"));
-  see("almost done", ST_LAST, ST_PRINTING, .96, true, U("printing", 0, "extruder2", 60, 220, ",\"info\":{\"current_layer\":88,\"total_layer\":90}"));
+  see("last 5%: still just printing", -1, ST_PRINTING, .96, true, U("printing", 0, "extruder2", 60, 220, ",\"info\":{\"current_layer\":88,\"total_layer\":90}"));
   see("complete and hot", ST_COOL, ST_COMPLETE, 1, false, U("complete", 0, "extruder2", 58, 200, ""));
   see("cold again", -1, ST_COMPLETE, 1, false, U("complete", 0, "extruder2", 30, 35, ""));
   see("print two", -1, ST_PRINTING, .2, true, U("printing", 0, "extruder2", 60, 220, ",\"info\":{\"current_layer\":9}"), 9000);

@@ -113,7 +113,6 @@ struct StepTracker {
     else if (state == ST_PRINTING) {
       int layer = s["print_stats"]["info"]["current_layer"] | 0;
       if (layer == 1) st = ST_FIRST;
-      else if (progress >= 0.95f) st = ST_LAST;
     }
     else if (cancelled && state == ST_IDLE && cancelAt && now - cancelAt < 60000) st = ST_CANCEL;
     else if (!heatersOn && hot > 0 && (state == ST_IDLE || state == ST_COMPLETE)) st = ST_COOL;

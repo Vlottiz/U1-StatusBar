@@ -12,7 +12,7 @@ static_assert(sizeof FX_LIST / sizeof FX_LIST[0] == FX_COUNT, "fx_list.h and Eff
 static const char *STATE_NAMES[ST_COUNT] = {
   "Offline", "Idle", "Heating", "Printing", "Paused", "Complete", "Error",
   "Homing", "Bed leveling", "Nozzle cleaning", "Loading filament", "Unloading filament", "Calibrating", "Tool change",
-  "First layer", "Almost done", "Out of filament", "Cancelled", "Cooling down"
+  "First layer", "-", "Out of filament", "Cancelled", "Cooling down"
 };
 
 bool isPrivateIp(const String &s) {
@@ -48,7 +48,7 @@ void configDefaults() {
   cfg.states[ST_CALIB]    = L(FX_SONAR,    0xB090FF, 0x080014, 50, 100);
   cfg.states[ST_TOOL]     = L(FX_SWAP,     0x40A0FF, 0xFFA060, 50, 100);
   cfg.states[ST_FIRST]    = L(FX_LAYERS,   0x8090FF, 0xFFD060, 35, 100);
-  cfg.states[ST_LAST]     = L(FX_PROGRESS, 0x60FF90, 0x004020, 70, 100);
+  cfg.states[ST_UNUSED]   = L(FX_OFF,      0x000000, 0x000000, 50, 100);
   cfg.states[ST_RUNOUT]   = L(FX_FLASH,    0xFF6000, 0x100400, 25, 100);
   cfg.states[ST_CANCEL]   = L(FX_BREATHE,  0xFF2040, 0x000000, 40, 80);
   cfg.states[ST_COOL]     = L(FX_HEATUP,   0x2040FF, 0xFF3010, 25, 60);

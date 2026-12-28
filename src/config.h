@@ -14,7 +14,7 @@
 #define PIN_I2S_DIN    10
 
 #define FW_NAME        "Pulsar"
-#define FW_VERSION     "1.4.0"
+#define FW_VERSION     "1.4.1"
 
 // ---- Effects ----
 enum EffectId : uint8_t {
@@ -36,7 +36,7 @@ enum EffectId : uint8_t {
 enum PState : uint8_t {
   ST_OFFLINE = 0, ST_IDLE, ST_HEATING, ST_PRINTING, ST_PAUSED, ST_COMPLETE, ST_ERROR,
   // steps: shown on top of the states above while they last, each can be switched off (cfg.steps)
-  ST_HOMING, ST_LEVEL, ST_CLEAN, ST_LOAD, ST_UNLOAD, ST_CALIB, ST_TOOL, ST_FIRST, ST_LAST, ST_RUNOUT, ST_CANCEL, ST_COOL,
+  ST_HOMING, ST_LEVEL, ST_CLEAN, ST_LOAD, ST_UNLOAD, ST_CALIB, ST_TOOL, ST_FIRST, ST_UNUSED /* was "almost done"; keeps its place, saved settings go by number */, ST_RUNOUT, ST_CANCEL, ST_COOL,
   ST_COUNT
 };
 
@@ -84,7 +84,7 @@ struct Config {
   bool manual = false;          // true = always show `manualLook`
   Look manualLook;
   Look states[ST_COUNT];
-  uint32_t steps = ~(1u << ST_LAST);  // bit per state: which steps may take over the light. "Almost done" starts off: it would cut in on the printing look
+  uint32_t steps = ~(1u << ST_UNUSED);  // bit per state: which steps may take over the light
   SplitCfg split;
   NightCfg night;
   String tz;                    // time zone rule, from the browser
