@@ -138,18 +138,6 @@ static void micUpdate() {
 }
 
 // ---------------- Printer (Moonraker over HTTP) ----------------
-static bool targetReached(JsonVariantConst o) {
-  if (o.isNull()) return true;
-  float tgt = o["target"] | 0.f, tmp = o["temperature"] | 0.f;
-  return tgt < 1 || tmp >= tgt - 3;
-}
-static float heatFraction(JsonVariantConst o) {
-  if (o.isNull()) return 1;
-  float tgt = o["target"] | 0.f, tmp = o["temperature"] | 0.f;
-  if (tgt < 1) return 1;
-  return constrain(tmp / tgt, 0.f, 1.f);
-}
-
 // Local-only: this is the only place the firmware opens a connection (plus the local printer scan).
 // Both are limited to private network addresses by isPrivateIp(), so nothing can reach the internet.
 static volatile bool saveNeeded = false;   // the printer task found the right port; loop() writes it to flash
@@ -197,31 +185,22 @@ static void pollPrinter() {
   const char *wh = s["webhooks"]["state"] | "ready";
   fxin.progress = s["virtual_sdcard"]["progress"] | 0.f;
 
-  bool allReached = targetReached(s["heater_bed"]);
-  // only heaters that are switched on count, or the idle nozzles of a multi-tool printer look like progress
-  bool bedOn = (float)(s["heater_bed"]["target"] | 0.f) > 0;
-  float frac = bedOn ? heatFraction(s["heater_bed"]) : 0; int cnt = bedOn ? 1 : 0;
-  const char *ex[] = { "extruder", "extruder1", "extruder2", "extruder3" };
-  for (const char *e : ex) {
-    JsonVariantConst o = s[e];
-    if (o.isNull()) continue;
-    if (!targetReached(o)) allReached = false;
-    if ((float)(o["target"] | 0.f) > 0) { frac += heatFraction(o); cnt++; }
-  }
-  fxin.heat = cnt ? frac / cnt : 1;
-  fxin.heating = cnt > 0 && !allReached;
+  static HeatWatch heat;
+  heat.update(s, millis());
+  fxin.heat = heat.level;
+  fxin.heating = heat.on;
 
   PState ns;
   if (strcmp(wh, "ready") != 0) ns = ST_ERROR;
   else if (!strcmp(ps, "error")) ns = ST_ERROR;
   else if (!strcmp(ps, "paused")) ns = ST_PAUSED;
-  else if (!strcmp(ps, "printing")) ns = fxin.heating && fxin.progress < 0.005f ? ST_HEATING : ST_PRINTING;
+  else if (!strcmp(ps, "printing")) ns = fxin.heating ? ST_HEATING : ST_PRINTING;
   else if (!strcmp(ps, "complete")) ns = ST_COMPLETE;
   else ns = fxin.heating ? ST_HEATING : ST_IDLE;
 
   bool printing = !strcmp(ps, "printing"), paused = !strcmp(ps, "paused");
   static StepTracker steps;
-  stepNow = steps.update(s, ns, fxin.progress, cnt > 0, millis());
+  stepNow = steps.update(s, ns, fxin.progress, heat.anyOn, millis());
   if (stepNow == ST_COOL) fxin.heat = steps.hot;
 
   // M117 light <effect> anywhere in the G-code, M117 light auto to go back. Only while a print is on.
