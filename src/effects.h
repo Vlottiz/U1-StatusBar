@@ -19,7 +19,7 @@ void fxSetLook(const Look &look, uint8_t nowLive = 0);
 void fxSetTriple(const Look *looks);
 // The split bar, drawn on top of the look that was set.
 enum SplitScene : uint8_t { SP_NONE = 0, SP_START, SP_TOOL, SP_READY };
-#define READY_S 2.2f           // length of the "both at temperature" animation
+#define READY_S 2.8f           // length of the "both at temperature" animation
 void fxSplit(uint8_t scene);
 // A made-up warm-up and tool change to show it without printing. t in seconds; false = over.
 bool fxSplitDemo(float t, uint8_t &scene, float &nozzle, float &bed);

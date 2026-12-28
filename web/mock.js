@@ -2,7 +2,7 @@
 {
   const wasm = Uint8Array.from(atob('{{WASM}}'), c => c.charCodeAt(0)), meta = {{META}};
   const L = (n, c1, c2, speed, bright) => { const i = meta.effects.findIndex(e => e[0] === n), e = meta.effects[i]; return { effect: i, c1: c1 || e[2], c2: c2 || e[3], speed: speed || 50, bright: bright || 100, react: false, band: 0 }; };
-  const cfg = { on: true, master: 70, reverse: true, leds: 27, lit: 0, order: 0, power: 550, manual: false, hold: 120, offMin: 0, mic: 50, triple: false, ssid: 'Home', host: 'pulsar', printerHost: '192.168.1.50', printerPort: 7125, hasPass: true, split: { start: true, tool: true, pre: true, anim: 0, nozzle: 'FF7020', bed: '40A0FF', ready: '50FF90' },
+  const cfg = { on: true, master: 70, reverse: true, leds: 27, lit: 0, order: 0, power: 550, manual: false, hold: 120, offMin: 0, mic: 50, triple: false, ssid: 'Home', host: 'pulsar', printerHost: '192.168.1.50', printerPort: 7125, hasPass: true, split: { start: true, tool: true, pre: true, centre: false, anim: 0, nozzle: 'FF7020', bed: '40A0FF', ready: '50FF90' },
     manualLook: L('Orbit'), tripleLooks: [L('Campfire'), L('Aurora'), L('Comet')],
     states: [L('Twinkling stars', 0, 0, 30, 50), L('Orbit', 0, 0, 30, 70), L('Heat-up'), L('Layer by layer'), L('Breathing', 'FF8000'), L('Hyperspace jump'), L('Red alert'), L('Homing'), L('Bed probe'), L('Nozzle wipe'), L('Filament in'), L('Filament out'), L('Sonar', 'B090FF', '080014'), L('Tool swap'), L('Layer by layer', '8090FF', 'FFD060', 35), L('Progress bar', '60FF90', '004020', 70), L('Flashing', 'FF6000', '100400', 25), L('Breathing', 'FF2040', '000000', 40, 80), L('Heat-up', '2040FF', 'FF3010', 25, 60)], steps: ~(1 << 15) >>> 0 };
   let splitAt = 0;
@@ -14,7 +14,7 @@
     if (!eng.ok) return '';
     const now = Math.round(performance.now()) + 1000, dt = Math.min(.1, (now - last) / 1000); last = now; const u = S.progress || 0, n = cfg.leds; let px;
     const st = (now - splitAt) / 1000, sc = cfg.split, h = x => parseInt(x, 16);
-    if (splitAt && st < 18) { const l = cfg.states[3]; eng.w.inputs(2, u, u, 0, 0, 0, 0); eng.w.set(9, l.effect, h(l.c1), h(l.c2), l.speed, now); eng.w.split(9, n, now, dt, h(sc.nozzle), h(sc.bed), h(sc.ready), sc.anim, st); px = [...new Uint8Array(eng.w.memory.buffer, eng.w.pixels(), n * 3)]; }
+    if (splitAt && st < 18) { const l = cfg.states[3]; eng.w.inputs(2, u, u, 0, 0, 0, 0); eng.w.set(9, l.effect, h(l.c1), h(l.c2), l.speed, now); eng.w.split(9, n, now, dt, h(sc.nozzle), h(sc.bed), h(sc.ready), sc.anim, st, sc.centre ? 1 : 0); px = [...new Uint8Array(eng.w.memory.buffer, eng.w.pixels(), n * 3)]; }
     else if (demo) { if (now - demoT > 4000) { demoT = now; do demo = (demo + 1) % meta.effects.length; while (demo < 2); } const e = meta.effects[demo]; px = draw(0, { effect: demo, c1: e[2], c2: e[3], speed: 50, bright: 100 }, n, now, dt, 0, .4); }
     else if (preview && now < prevT) px = draw(0, preview, n, now, dt, 0, .4);
     else if (cfg.manual && cfg.triple) { const z = n / 3 | 0; px = [].concat(...[z, z, n - 2 * z].map((m, k) => draw(k + 1, cfg.tripleLooks[k], m, now, dt, 0, u))); }

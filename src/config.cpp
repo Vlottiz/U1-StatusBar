@@ -102,7 +102,7 @@ static void toDoc(JsonDocument &d, bool store) {
   d["hold"] = cfg.completeHoldS; d["offMin"] = cfg.offAfterMin; d["mic"] = cfg.micGain;
   d["steps"] = cfg.steps; d["printerName"] = cfg.printerName;
   JsonObject sp = d["split"].to<JsonObject>(); char hx[3][7];
-  sp["start"] = cfg.split.start; sp["tool"] = cfg.split.tool; sp["pre"] = cfg.split.pre; sp["anim"] = cfg.split.anim;
+  sp["start"] = cfg.split.start; sp["tool"] = cfg.split.tool; sp["pre"] = cfg.split.pre; sp["centre"] = cfg.split.centre; sp["anim"] = cfg.split.anim;
   snprintf(hx[0], 7, "%06X", (unsigned)cfg.split.nozzle); snprintf(hx[1], 7, "%06X", (unsigned)cfg.split.bed); snprintf(hx[2], 7, "%06X", (unsigned)cfg.split.ready);
   sp["nozzle"] = String(hx[0]); sp["bed"] = String(hx[1]); sp["ready"] = String(hx[2]);
   lookTo(d["manualLook"].to<JsonVariant>(), cfg.manualLook, store);
@@ -146,6 +146,7 @@ static void fromDoc(const JsonDocument &d) {
   if (sp["start"].is<bool>()) cfg.split.start = sp["start"];
   if (sp["tool"].is<bool>()) cfg.split.tool = sp["tool"];
   if (sp["pre"].is<bool>()) cfg.split.pre = sp["pre"];
+  if (sp["centre"].is<bool>()) cfg.split.centre = sp["centre"];
   if (sp["anim"].is<int>()) cfg.split.anim = constrain((int)sp["anim"], 0, RA_COUNT - 1);
   if (sp["nozzle"].is<const char *>()) cfg.split.nozzle = parseHex(sp["nozzle"], cfg.split.nozzle);
   if (sp["bed"].is<const char *>()) cfg.split.bed = parseHex(sp["bed"], cfg.split.bed);

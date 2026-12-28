@@ -14,7 +14,7 @@
 #define PIN_I2S_DIN    10
 
 #define FW_NAME        "Pulsar"
-#define FW_VERSION     "1.2.0"
+#define FW_VERSION     "1.2.1"
 
 // ---- Effects ----
 enum EffectId : uint8_t {
@@ -57,6 +57,7 @@ struct SplitCfg {
   bool tool = true;             // tool change: nozzle left, the printing light right
   bool pre = true;              // already split while the next nozzle warms up in the background
   uint32_t nozzle = 0xFF7020, bed = 0x40A0FF, ready = 0x50FF90;
+  bool centre = false;          // gauges fill from the middle of their half to both sides instead of left to right
   uint8_t anim = RA_MEET;       // what happens when both are at temperature
 };
 

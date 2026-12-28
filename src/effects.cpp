@@ -1197,106 +1197,135 @@ void fxSetLook(const Look &look, uint8_t nowLive) {
 struct Split {
   uint8_t scene = SP_NONE;
   uint32_t t0 = 0;
-  float a = 0;      // how far the start gauges are faded in
+  float a = 0;      // how far the two start gauges are opened
   float div = 0;    // tool change: 0 = the print has the whole bar, 1 = only the right half
-  float nz = 0, bd = 0;
+  float nz = 0, bd = 0, nv = 0, bv = 0;         // what the gauges show and how fast that moves
+  float hn = 9, hb = 9;                         // seconds since each one was full, for the ring from its centre
 };
 static Split split;
 
 static void splitSet(Split &S, uint8_t scene, const FxInputs *in) {
   if (S.scene == scene) return;
-  if (in && S.a <= 0 && S.div <= 0) { S.nz = in->nozzle; S.bd = in->bed; }
+  if (in && S.a <= 0 && S.div <= 0) { S.nz = in->nozzle; S.bd = in->bed; S.nv = S.bv = 0; S.hn = S.hb = 9; }
   S.scene = scene; S.t0 = millis();
 }
 
-static void gauge(RGBf *out, int n, float v, RGBf col, float t) {
-  float p = clamp01(v) * n, tip = 0.6f + 0.4f * sinf(t * 5);
-  bool full = v > 0.995f;
-  for (int i = 0; i < n; i++) {
-    float on = clamp01(p - i);
-    float k = full ? 0.75f + 0.25f * sinf(t * 2.4f - i * 0.5f) : i + 1 > p - 1 ? on * tip : on;     // full: a calm wave. filling: the tip breathes
-    out[i] = add(mul(col, 0.05f), mul(col, k * 0.95f));
-    if (!full && i < (int)p) { float d = i - frac(t * 0.55f) * (p + 4); out[i] = add(out[i], mul(mix(col, WHITE, 0.5f), 0.45f * expf(-d * d / 1.2f))); }  // heat running up
-  }
+static inline float ease(float x) { x = clamp01(x); return x * x * x * (x * (x * 6 - 15) + 10); }
+static inline float bell(float d, float w) { d /= w; return d * d > 12 ? 0 : expf(-d * d); }
+
+// Glide to a new temperature. The printer reports whole degrees once a second, so this has to fill in what is in between.
+static void glide(float &x, float &v, float to, float dt, float &hit) {
+  float was = x;
+  for (int k = 0; k < 4; k++) { float h = dt / 4; v += ((to - x) * 9 - v * 6) * h; x += v * h; }
+  if (to >= 1 && x > 0.992f) { x = 1; v = 0; if (was < 1) hit = 0; }
+  x = clamp01(x); hit += dt;
 }
 
-// First LED the look underneath may use. It has the whole bar, or the right half during a tool change.
-static int splitBase(Split &S, int n, float dt) {
-  float to = S.scene == SP_TOOL ? 1.f : 0.f, step = dt / 0.7f;
-  S.div += constrain(to - S.div, -step, step);
-  float e = S.div * S.div * (3 - 2 * S.div);
-  return (int)(e * ((n + 1) / 2) + 0.5f);
+// One LED of a gauge. x = place inside the gauge and w = its width, both in LEDs and not necessarily whole numbers.
+static RGBf gaugeAt(float x, float w, float v, RGBf col, float t, float hit, bool centre) {
+  float d = fabsf(x - w / 2);                                 // distance to the centre of this half
+  float pos = centre ? d : x, len = centre ? w / 2 : w, edge = v * len;
+  float on = clamp01(edge - pos + 0.5f) * clamp01(v * len * 2);
+  float body = 0.62f + 0.30f * clamp01(pos / fmaxf(edge, 1)) + 0.08f * sinf(t * 1.9f - d * 0.9f);  // brighter towards the tip, a slow wave from the centre
+  float calm = 0.86f + 0.14f * sinf(t * 1.9f - d * 0.7f), done = clamp01(hit * 1.5f) * (v >= 1);
+  RGBf o = add(mul(col, 0.035f), mul(col, on * (body + (calm - body) * done)));
+  o = add(o, mul(mix(col, WHITE, 0.45f), clamp01((1 - v) * 50) * bell(pos - edge + 0.5f, 1.1f) * (0.35f + 0.15f * sinf(t * 3.2f)) * clamp01(edge)));
+  if (v >= 1 && hit < 1.1f) { float u = hit / 1.1f; o = add(o, mul(mix(col, WHITE, 0.6f), bell(d - (1 - (1 - u) * (1 - u)) * (w / 2 + 2), 1.5f) * (1 - u))); }
+  return o;
 }
 
-// Draws the split over out[], which already holds the look underneath.
-static void splitDraw(Split &S, int n, float dt, const FxInputs &in, const SplitCfg &c, int off, RGBf *out) {
-  float t = (millis() - S.t0) / 1000.f, glob = millis() % 1000000 / 1000.f;
-  S.nz += (in.nozzle - S.nz) * clamp01(dt * 2.5f); S.bd += (in.bed - S.bd) * clamp01(dt * 2.5f);
-  if (in.nozzle >= 1 && S.nz > 0.985f) S.nz = 1;
-  if (in.bed >= 1 && S.bd > 0.985f) S.bd = 1;
+// Average of a picture between two places, so it can be squeezed into part of the bar without losing or doubling anything.
+static RGBf area(const RGBf *p, int n, float a, float b) {
+  RGBf o = BLACK; a = fmaxf(a, 0); b = fminf(b, n); if (b - a < 1e-4f) return o;
+  for (int i = (int)a; i < n && i < b; i++) o = add(o, mul(p[i], fminf(b, i + 1) - fmaxf(a, i)));
+  return mul(o, 1 / (b - a));
+}
+
+// Draws the split over out[], which holds the look underneath at full width.
+static void splitDraw(Split &S, int n, float dt, const FxInputs &in, const SplitCfg &c, RGBf *out) {
+  float t = millis() % 10000000 / 1000.f;
+  glide(S.nz, S.nv, in.nozzle, dt, S.hn); glide(S.bd, S.bv, in.bed, dt, S.hb);
   RGBf cn = rgb(c.nozzle), cb = rgb(c.bed), cr = rgb(c.ready);
-  static RGBf g[MAX_LEDS];
-  int h = n / 2, r0 = n - h;                                  // odd count: the middle LED stays dark between the two
+  static RGBf pic[MAX_LEDS], g[MAX_LEDS];
+  float mid = n / 2.f, w = (n - 1) / 2.f;                     // two equal halves with one dark LED in between: their centres are at 1/4 and 3/4
+  float q1 = w / 2, q2 = n - w / 2, Q = w / 2;
 
-  if (off > 0) {                                              // tool change: the nozzle slides in from the left
-    int w = off - 1, full = max(1, (n + 1) / 2 - 1);
-    gauge(g, full, S.nz, cn, glob);
-    for (int i = 0; i < w; i++) out[i] = g[i + full - w];
-    out[off - 1] = BLACK;
+  // tool change: the print glides into the right half, the nozzle opens up on the left
+  S.div = clamp01(S.div + (S.scene == SP_TOOL ? dt : -dt) / 1.2f);
+  if (S.div > 0) {
+    float e = ease(S.div), b = e * (w + 1), gw = e * w, k = (n - b);
+    for (int i = 0; i < n; i++) pic[i] = out[i];
+    for (int i = 0; i < n; i++) {
+      float right = clamp01(i + 1 - b), left = clamp01(gw - i);
+      RGBf o = right > 0 ? mul(area(pic, n, (i - b) / k * n, (i + 1 - b) / k * n), right) : BLACK;
+      if (left > 0 && gw > 0.2f) o = add(o, mul(gaugeAt((i + 0.5f) / gw * w, w, S.nz, cn, t, S.hn, c.centre), left * clamp01(e * 2)));
+      out[i] = o;
+    }
   }
 
-  if (S.scene == SP_START) S.a = fminf(1, S.a + dt / 0.6f);
-  else if (S.scene == SP_READY) S.a = 0;
-  else S.a = fmaxf(0, S.a - dt / 0.5f);
-  if (S.a > 0) {                                              // opens from the middle
-    gauge(g, h, S.nz, cn, glob); for (int i = h; i < r0; i++) g[i] = BLACK; gauge(g + r0, h, S.bd, cb, glob);
-    float m = (n - 1) / 2.f, e = S.a * S.a * (3 - 2 * S.a) * (m + 3);
-    for (int i = 0; i < n; i++) out[i] = mix(out[i], g[i], clamp01((e - fabsf(i - m)) / 2));
+  bool ready = S.scene == SP_READY;
+  if (S.scene == SP_START) S.a = fminf(1, S.a + dt / 0.9f);
+  else if (ready) S.a = 0;
+  else S.a = fmaxf(0, S.a - dt / 0.6f);
+  if (S.a <= 0 && !ready) return;
+  for (int i = 0; i < n; i++) {
+    float x = i + 0.5f;
+    g[i] = add(mul(gaugeAt(x, w, S.nz, cn, t, S.hn, c.centre), clamp01(w - i)), mul(gaugeAt(x - (n - w), w, S.bd, cb, t, S.hb, c.centre), clamp01(i + 1 - (n - w))));
+  }
+  if (!ready) {                                               // each half opens from its own centre
+    float e = ease(S.a) * (Q + 3);
+    for (int i = 0; i < n; i++) { float d = fminf(fabsf(i + 0.5f - q1), fabsf(i + 0.5f - q2)); out[i] = mix(out[i], g[i], ease((e - d) / 2.5f)); }
+    return;
   }
 
-  if (S.scene != SP_READY) return;
-  float u = t / READY_S, m = (n - 1) / 2.f;
+  // both at temperature
+  float u = (millis() - S.t0) / 1000.f / READY_S;
   if (u >= 1) return;
   RGBf hot = mix(cr, WHITE, 0.55f);
   for (int i = 0; i < n; i++) {
-    RGBf was = i < h ? cn : i >= r0 ? cb : BLACK, o = out[i];
-    float d = fabsf(i - m);
+    float x = i + 0.5f, d1 = fabsf(x - q1), d2 = fabsf(x - q2), d = fminf(d1, d2), dm = fabsf(x - mid);
+    RGBf G = g[i], P = out[i], o;
     switch (c.anim) {
-    case RA_MEET: {        // both halves rush to the middle, collide, and the shock wave uncovers the print
-      if (u < 0.36f) {
-        float v = u / 0.36f; v = v * v;
-        float w = (m + 1) * (1 - v), k = clamp01(w - d + 0.5f), front = d - w;
-        o = add(mul(mix(was, cr, v), k), mul(hot, expf(-front * front / 1.5f) * v));
-        o = add(o, mul(hot, expf(-d * d / 3) * powf(v, 4)));
-      } else {
-        float v = (u - 0.36f) / 0.64f, w = (1 - (1 - v) * (1 - v)) * (m + 6), ring = d - w;
-        o = mul(o, clamp01((w - d) / 4));
-        o = add(o, mul(cr, expf(-ring * ring / 5) * (1 - v * 0.6f) + clamp01((w - d) / 2) * 0.7f * powf(1 - v, 2)));
-        o = add(o, mul(WHITE, expf(-v / 0.07f)));
+    case RA_MEET: {        // each half gathers in its own centre, the two meet in the middle and the shock wave uncovers the print
+      float in1 = ease(u / 0.34f), run = clamp01((u - 0.32f) / 0.22f), v = clamp01((u - 0.54f) / 0.46f);
+      run = run * run * run;
+      float r = Q * (1 - in1) + 2.5f, orb = in1 * (1 - ease(v * 3));
+      o = mul(mix(G, cr, in1), ease((r - d) / 2.5f + 0.5f) * (1 - in1));
+      o = add(o, mul(mix(cr, WHITE, 0.25f + 0.4f * run), orb * fmaxf(bell(x - (q1 + (mid - q1) * run), 1.7f), bell(x - (q2 + (mid - q2) * run), 1.7f))));
+      if (v > 0) {
+        float f = (1 - (1 - v) * (1 - v)) * (mid + 5);
+        o = add(o, mul(P, ease((f - dm) / 5)));
+        o = add(o, mul(hot, bell(dm - f, 2.2f) * (1 - v)));
+        o = add(o, mul(cr, 0.6f * ease((f - dm) / 3) * powf(1 - v, 3)));
+        o = add(o, mul(WHITE, 0.9f * bell(dm, 2 + v * 14) * expf(-v / 0.09f)));
       }
     } break;
-    case RA_BLINK: {       // two soft pulses
-      float v = u / 0.72f;
-      if (v < 1) { float p = sinf(PI * frac(v * 2)); p *= p; o = add(mul(mix(was, cr, clamp01(v * 4)), v < 0.25f ? 1 - v * 4 : 0), mul(mix(cr, WHITE, 0.25f * p), p)); }
-      else o = mul(o, (u - 0.72f) / 0.28f);
+    case RA_BLINK: {       // two soft blooms out of both centres, then the print opens from there
+      float a1 = sinf(PI * clamp01(u / 0.36f)), a2 = sinf(PI * clamp01((u - 0.34f) / 0.36f)), p = fmaxf(a1 * a1, a2 * a2);
+      o = mul(G, 1 - ease(u / 0.2f));
+      o = add(o, mul(mix(cr, WHITE, 0.35f * p * bell(d, Q * 0.5f)), p * bell(d, Q * (0.45f + 0.95f * p))));
+      float f = ease((u - 0.6f) / 0.4f) * (Q + 4);
+      o = add(o, mul(P, ease((f - d) / 3.5f)));
     } break;
-    case RA_SWEEP: {       // the colour wipes over from the left, a second wipe uncovers the print
-      float a1 = u / 0.5f * (n + 6) - 3, a2 = (u - 0.5f) / 0.5f * (n + 6) - 3;
-      if (u < 0.5f) { float x = i - a1; o = add(mix(cr, was, clamp01(x + 0.5f)), mul(hot, expf(-x * x / 2))); }
-      else { float x = i - a2; o = add(mix(o, cr, clamp01(x + 0.5f)), mul(hot, expf(-x * x / 2))); }
+    case RA_SWEEP: {       // the colour runs outwards from both centres, a second run uncovers the print
+      float f1 = ease(u / 0.46f) * (Q + 3) - 1, f2 = ease((u - 0.46f) / 0.5f) * (Q + 3) - 1;
+      o = mix(G, cr, ease((f1 - d) / 2 + 0.5f));
+      o = add(mix(o, P, ease((f2 - d) / 2 + 0.5f)), mul(hot, 0.8f * (bell(d - f1, 1.3f) * (f1 > 0) * (1 - ease((u - 0.36f) / 0.1f)) + bell(d - f2, 1.3f) * (f2 > 0) * (1 - ease((u - 0.86f) / 0.12f)))));
     } break;
-    case RA_SPARKLE: {     // every light flips over on its own
-      float at = 0.05f + 0.65f * hash01(i * 7919 + 13), v = u - at;
-      if (v < 0) o = mix(was, cr, clamp01(u * 2) * 0.6f);
-      else { float k = expf(-v / 0.09f); o = add(mul(o, 1 - k), mul(mix(cr, WHITE, k), k)); }
+    case RA_SPARKLE: {     // every light flips over on its own, the centres first
+      float at = 0.06f + 0.34f * d / (Q + 1) + 0.24f * hash01(i * 7919 + 13), v = u - at;
+      float up = ease(v / 0.05f), k = v > 0.05f ? expf(-(v - 0.05f) / 0.09f) : 1;
+      o = add(mul(mix(G, cr, ease(u * 3) * 0.5f), 1 - up), mul(mix(cr, WHITE, 0.7f * k), up * k * (1 - ease((u - 0.85f) / 0.15f))));
+      o = add(o, mul(P, ease((v - 0.05f) / 0.22f)));
     } break;
-    case RA_RIPPLE: {      // rings from the middle, the print rises up underneath
-      float w = u * (m + 22), v = 0;
-      for (int q = 0; q < 3; q++) { float x = d - (w - q * 7); if (w > q * 7) v += expf(-x * x / 3.5f) * (1 - 0.25f * q); }
-      float gone = clamp01((w - d) / 3);
-      o = add(mul(mix(was, o, gone), gone > 0.99f ? clamp01(u * 1.2f) : 1), mul(mix(cr, WHITE, 0.2f), v * (1 - u * u)));
+    case RA_RIPPLE: {      // rings out of both centres run through each other while the print rises underneath
+      float f = u * (Q * 2 + 16), v = 0;
+      for (int q = 0; q < 3; q++) { float r = f - q * 5.5f; if (r > 0) v += (bell(d1 - r, 1.7f) + bell(d2 - r, 1.7f)) * (1 - 0.22f * q) * clamp01(r / 1.5f); }
+      float gone = ease((f - d) / 5);
+      o = add(mul(G, 1 - gone), mul(P, gone * ease((u - 0.15f) / 0.75f)));
+      o = add(o, mul(mix(cr, WHITE, 0.25f), v * (1 - ease((u - 0.55f) / 0.45f))));
     } break;
-    default: o = mix(was, o, clamp01(u * 4)); break;
+    default: o = mix(G, P, ease(u / 0.5f)); break;
     }
     out[i] = o;
   }
@@ -1309,8 +1338,8 @@ bool fxSplitDemo(float t, uint8_t &scene, float &nozzle, float &bed) {
   scene = SP_NONE; nozzle = 1; bed = 1;
   if (t < 6.5f) { scene = SP_START; nozzle = clamp01((t - 0.6f) / 5); bed = clamp01((t - 0.6f) / 3.6f); }
   else if (t < 6.5f + READY_S) scene = SP_READY;
-  else if (t < 11) scene = SP_NONE;
-  else if (t < 16) { scene = SP_TOOL; nozzle = 0.15f + clamp01((t - 11.5f) / 3.3f) * 0.85f; }
+  else if (t < 11.5f) scene = SP_NONE;
+  else if (t < 16.5f) { scene = SP_TOOL; nozzle = 0.15f + clamp01((t - 12) / 3.3f) * 0.85f; }
   return t < 18;
 }
 
@@ -1355,16 +1384,15 @@ void fxFrame(const FxInputs &in) {
     } else {
       if ((int32_t)(now - cur.t0) < 0) cur.t0 = now;
       splitSet(split, splitWant, &in);
-      int off = splitBase(split, n, dt);
-      render(cur, n - off, dt, in, outA + off, -1);
+      render(cur, n, dt, in, outA, -1);
       float k = cur.look.bright / 100.f;
-      for (int i = off; i < n; i++) outA[i] = mul(outA[i], k);
+      for (int i = 0; i < n; i++) outA[i] = mul(outA[i], k);
       if (inTrans) {
-        render(prev, n - off, dt, in, outB + off, -1);
+        render(prev, n, dt, in, outB, -1);
         float a = tr / 0.35f, kb = prev.look.bright / 100.f;
-        for (int i = off; i < n; i++) outA[i] = mix(mul(outB[i], kb), outA[i], a);
+        for (int i = 0; i < n; i++) outA[i] = mix(mul(outB[i], kb), outA[i], a);
       } else prev.active = false;
-      splitDraw(split, n, dt, in, cfg.split, off, outA);
+      splitDraw(split, n, dt, in, cfg.split, outA);
     }
 
   }

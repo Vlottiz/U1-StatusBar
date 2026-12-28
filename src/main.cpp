@@ -190,6 +190,17 @@ static void pollPrinter() {
   fxin.progress = s["virtual_sdcard"]["progress"] | 0.f;
 
   static HeatWatch heat;
+  // What will this print need? The printer reads it from the file. Known early, so a stop at 150 to probe the bed is not "full".
+  static String file; static int asks = 0; static uint32_t askAt = 0;
+  String fn = (const char *)(s["print_stats"]["filename"] | "");
+  if (fn != file) { file = fn; asks = 0; askAt = 0; heat.want = 0; }
+  if (!strcmp(ps, "printing") && !heat.begun && fn.length() && asks < 3 && (!asks || millis() - askAt > 4000)) {
+    asks++; askAt = millis();
+    String q;
+    for (char ch : fn) { if (isalnum((uint8_t)ch) || strchr("-_./", ch)) q += ch; else { char x[4]; snprintf(x, 4, "%%%02X", (uint8_t)ch); q += x; } }
+    JsonDocument m;
+    if (mkGet(host, port, ("/server/files/metadata?filename=" + q).c_str(), m, 1000, 2000) == 200) { asks = 3; heat.want = m["result"]["first_layer_extr_temp"] | 0.f; }
+  }
   heat.update(s, millis(), cfg.split.pre);
   fxin.nozzle = heat.nozzle; fxin.bed = heat.bed; heatScene = heat.scene; heatReady = heat.readyN;
   fxin.heat = heat.level;

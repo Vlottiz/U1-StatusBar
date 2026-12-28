@@ -24,16 +24,15 @@ EXPORT(draw) void draw(int s, int n, uint32_t now, float dt) {
   for (int i = 0; i < n; i++) { px[i*3] = clamp01(outA[i].r) * 255; px[i*3+1] = clamp01(outA[i].g) * 255; px[i*3+2] = clamp01(outA[i].b) * 255; }
 }
 // The split bar over the look in slot s, t seconds into the made-up warm-up and tool change.
-EXPORT(split) void splitPreview(int s, int n, uint32_t now, float dt, uint32_t nozzle, uint32_t bed, uint32_t ready, int anim, float t) {
+EXPORT(split) void splitPreview(int s, int n, uint32_t now, float dt, uint32_t nozzle, uint32_t bed, uint32_t ready, int anim, float t, int centre) {
   static Split S;
   g_now = now;
   if (n > MAX_LEDS) n = MAX_LEDS;
   uint8_t scene; fxSplitDemo(t, scene, in.nozzle, in.bed);
   if (t < 0.1f) S = Split();
-  SplitCfg c; c.nozzle = nozzle; c.bed = bed; c.ready = ready; c.anim = anim;
+  SplitCfg c; c.nozzle = nozzle; c.bed = bed; c.ready = ready; c.anim = anim; c.centre = centre;
   splitSet(S, scene, &in);
-  int off = splitBase(S, n, dt);
-  render(slots[s], n - off, dt, in, outA + off, -1);
-  splitDraw(S, n, dt, in, c, off, outA);
+  render(slots[s], n, dt, in, outA, -1);
+  splitDraw(S, n, dt, in, c, outA);
   for (int i = 0; i < n; i++) { px[i*3] = clamp01(outA[i].r) * 255; px[i*3+1] = clamp01(outA[i].g) * 255; px[i*3+2] = clamp01(outA[i].b) * 255; }
 }

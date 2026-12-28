@@ -24,7 +24,8 @@ struct HeatWatch {
   uint32_t readyN = 0;      // goes up by one each time bed and nozzle have reached printing temperature
   bool begun = false;       // the print itself has started
   bool ready = false, warmed = false;
-  float from[5] = {}, last[5] = {}, seen[5] = {};
+  float want = 0;           // nozzle temperature of the first layer according to the file, 0 = not known
+  uint32_t near_[5] = {};
   bool low[5] = {};
   char tool[16] = "";
   uint32_t toolAt = 0, hotAt = 0;
@@ -42,12 +43,17 @@ struct HeatWatch {
     for (int i = 0; i < 5; i++) {
       float tmp = s[H[i]]["temperature"] | 0.f; tgt[i] = s[H[i]]["target"] | 0.f;
       if (!strcmp(H[i], tl)) act = i;
-      if (tgt[i] > last[i] && (last[i] < 1 || begun || tmp < from[i])) from[i] = seen[i] > 0 ? fminf(tmp, seen[i]) : tmp;         // the gauge starts where the heating starts
-      last[i] = tgt[i]; seen[i] = tmp;
-      if (tgt[i] < 1) { low[i] = false; frac[i] = 0; continue; }
+      if (tgt[i] < 1) { low[i] = false; frac[i] = 0; near_[i] = 0; continue; }
       anyOn = true;
-      low[i] = tmp < tgt[i] - (low[i] ? 3 : 6);                                                // two limits, or it would flicker around the target
-      frac[i] = !low[i] ? 1.f : constrain((tmp - from[i]) / fmaxf(tgt[i] - 2 - from[i], 1), 0.f, 0.99f);
+      // There at 1 degree below, or after 8 seconds within 3 (Klipper itself goes on at 2). Once there, only a drop of 6 counts,
+      // or it would flicker around the target.
+      if (tmp < tgt[i] - 3) near_[i] = 0; else if (!near_[i]) near_[i] = now;
+      if (low[i] || (!begun && !near_[i])) low[i] = !(tmp >= tgt[i] - 1 || (near_[i] && now - near_[i] > 8000));
+      else low[i] = tmp < tgt[i] - 6;
+      // One fixed scale: empty at room temperature (25), full at the target. Halfway means halfway.
+      // On hold for probing (below 170) the nozzle is measured against what the print will need.
+      float goal = i && !begun && tgt[i] < 170 && want > tgt[i] ? want : tgt[i];
+      frac[i] = !low[i] && goal <= tgt[i] ? 1.f : constrain((tmp - 25) / fmaxf(goal - 25, 1), 0.f, 0.99f);
       sum += constrain(tmp / tgt[i], 0.f, 1.f); n++;
     }
     level = n ? sum / n : 1; bed = frac[0];

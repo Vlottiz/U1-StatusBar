@@ -69,17 +69,19 @@ function splitCard(root) {
   b.append(el('h2', '', 'Split bar'), el('p', 'small muted', 'Shows two temperatures at once while your printer warms up.'), c, cap);
   FX.strip(c, C.states[3], { fast: 1, inputs: () => ({ live: 2, progress: .42 }), split: now => {
     if (!split0) split0 = now; const t = (now - split0) / 1000 % 18.5;
-    const w = t < 6.5 ? 'Print starts: nozzle on the left, bed on the right' : t < 8.7 ? 'Both at temperature' : t < 11 ? 'Printing' : t < 16.5 ? 'Tool change: nozzle on the left, print on the right' : 'Printing again';
-    if (cap.textContent !== w) cap.textContent = w; return { nozzle: P.nozzle, bed: P.bed, ready: P.ready, anim: P.anim, t };
+    const w = t < 6.5 ? 'Print starts: nozzle on the left, bed on the right' : t < 9.3 ? 'Both at temperature' : t < 11.5 ? 'Printing' : t < 16.5 ? 'Tool change: nozzle on the left, print on the right' : 'Printing again';
+    if (cap.textContent !== w) cap.textContent = w; return { nozzle: P.nozzle, bed: P.bed, ready: P.ready, anim: P.anim, centre: P.centre, t };
   } });
   const save = () => push({ split: P });
   const color = (k, name) => { const l = el('label', '', name), i = el('input'); i.type = 'color'; i.value = '#' + P[k]; i.oninput = () => { P[k] = i.value.slice(1).toUpperCase(); save(); }; l.append(i); return l; };
   g.append(color('nozzle', 'Nozzle'), color('bed', 'Bed'), color('ready', 'Ready'));
   const al = el('label', '', 'When both are at temperature'), s = el('select'); ANIMS.forEach((n, k) => { const o = el('option', '', n); o.value = k; s.append(o); }); s.value = P.anim;
   s.onchange = () => { P.anim = +s.value; split0 = performance.now() + 1000 - 5200; save(); }; al.append(s);
+  const fl = el('label', '', 'Temperatures fill'), fs = el('select'); ['Left to right', 'From the centre of each half'].forEach((n, k) => { const o = el('option', '', n); o.value = k; fs.append(o); }); fs.value = P.centre ? 1 : 0;
+  fs.onchange = () => { P.centre = fs.value === '1'; split0 = performance.now() + 1000; save(); }; fl.append(fs);
   const sw = (k, name) => { const l = el('label', 'sw', name), i = el('input'); i.type = 'checkbox'; i.checked = P[k]; i.onchange = () => { P[k] = i.checked; save(); cards(); }; l.append(i, el('i')); return l; };
   const play = el('button', '', 'Play it on the bar'); play.onclick = async () => { split0 = performance.now() + 1000; const r = await send('/api/split'); if (!r.ok) toast('Could not play it'); };
-  b.append(g, al, sw('start', 'Split when a print starts'), sw('tool', 'Split during a tool change'));
+  b.append(g, al, fl, sw('start', 'Split when a print starts'), sw('tool', 'Split during a tool change'));
   if (P.tool) b.append(sw('pre', 'Split early, while the next nozzle warms up'));
   b.append(play); root.append(b);
 }
