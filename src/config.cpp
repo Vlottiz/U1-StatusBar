@@ -101,6 +101,11 @@ static void toDoc(JsonDocument &d, bool store) {
   d["order"] = cfg.order; d["power"] = cfg.powerLimitMa; d["manual"] = cfg.manual;
   d["hold"] = cfg.completeHoldS; d["offMin"] = cfg.offAfterMin; d["mic"] = cfg.micGain;
   d["steps"] = cfg.steps; d["printerName"] = cfg.printerName;
+  JsonObject ni = d["night"].to<JsonObject>(); char gx[7]; snprintf(gx, 7, "%06X", (unsigned)cfg.night.glow);
+  ni["on"] = cfg.night.on; ni["auto"] = cfg.night.autoOn; ni["from"] = cfg.night.from; ni["to"] = cfg.night.to;
+  ni["mode"] = cfg.night.mode; ni["bright"] = cfg.night.bright; ni["glow"] = String(gx); ni["alert"] = cfg.night.alert;
+  if (store) ni["sched"] = cfg.night.sched;
+  d["tz"] = cfg.tz;
   JsonObject sp = d["split"].to<JsonObject>(); char hx[3][7];
   sp["start"] = cfg.split.start; sp["tool"] = cfg.split.tool; sp["pre"] = cfg.split.pre; sp["centre"] = cfg.split.centre; sp["anim"] = cfg.split.anim;
   snprintf(hx[0], 7, "%06X", (unsigned)cfg.split.nozzle); snprintf(hx[1], 7, "%06X", (unsigned)cfg.split.bed); snprintf(hx[2], 7, "%06X", (unsigned)cfg.split.ready);
@@ -142,6 +147,17 @@ static void fromDoc(const JsonDocument &d) {
   if (d["offMin"].is<int>()) cfg.offAfterMin = constrain((int)d["offMin"], 0, 1440);
   if (d["mic"].is<int>()) cfg.micGain = constrain((int)d["mic"], 1, 100);
   if (d["steps"].is<uint32_t>()) cfg.steps = d["steps"];
+  JsonObjectConst ni = d["night"];
+  if (ni["on"].is<bool>()) cfg.night.on = ni["on"];
+  if (ni["sched"].is<bool>()) cfg.night.sched = ni["sched"];
+  if (ni["auto"].is<bool>()) cfg.night.autoOn = ni["auto"];
+  if (ni["from"].is<int>()) cfg.night.from = constrain((int)ni["from"], 0, 1439);
+  if (ni["to"].is<int>()) cfg.night.to = constrain((int)ni["to"], 0, 1439);
+  if (ni["mode"].is<int>()) cfg.night.mode = constrain((int)ni["mode"], 0, 2);
+  if (ni["bright"].is<int>()) cfg.night.bright = constrain((int)ni["bright"], 1, 100);
+  if (ni["glow"].is<const char *>()) cfg.night.glow = parseHex(ni["glow"], cfg.night.glow);
+  if (ni["alert"].is<bool>()) cfg.night.alert = ni["alert"];
+  if (d["tz"].is<const char *>()) cfg.tz = String((const char *)d["tz"]).substring(0, 48);
   JsonObjectConst sp = d["split"];
   if (sp["start"].is<bool>()) cfg.split.start = sp["start"];
   if (sp["tool"].is<bool>()) cfg.split.tool = sp["tool"];
@@ -234,7 +250,7 @@ bool configReset() {
   Config old = cfg;
   configDefaults();
   cfg.ssid = old.ssid; cfg.pass = old.pass; cfg.host = old.host;
-  cfg.printerHost = old.printerHost; cfg.printerPort = old.printerPort; cfg.printerName = old.printerName;
+  cfg.printerHost = old.printerHost; cfg.printerPort = old.printerPort; cfg.printerName = old.printerName; cfg.tz = old.tz;
   if (configSave()) return true;
   cfg = old;
   return false;

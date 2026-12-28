@@ -8,4 +8,5 @@ g++ -std=c++17 -Itests -Isrc -I"$J" tests/ports_test.cpp -o build/ports_test || 
 python3 tests/ports_server.py >/dev/null & P=$!
 sleep 1; build/ports_test; R2=$?
 kill $P
-exit $((R1 + R2))
+g++ -std=c++17 -Itools/wasm_shim -Isrc -I"$J" tests/night_test.cpp -o build/night_test && build/night_test; R3=$?
+exit $((R1 + R2 + R3))

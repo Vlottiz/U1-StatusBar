@@ -87,3 +87,6 @@ code{display:block;padding:11px 14px;border-radius:var(--rs);background:rgba(0,0
 
 .good{color:#6ee7b7}.bad{color:#ffa37a}#plink:empty{display:none}
 .splitcard{grid-column:1/-1;margin-top:14px;display:grid;gap:14px}.splitcard canvas{height:22px}.three{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.splitcard button{justify-self:start}
+.moon{padding:7px 14px 7px 11px;gap:7px}.moon svg{display:block}
+@media(max-width:520px){.moon span{display:none}.moon{padding:8px 10px}}
+input[type=time]{color-scheme:dark}

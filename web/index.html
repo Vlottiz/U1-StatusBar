@@ -13,7 +13,8 @@
 
   <section class="card hero" id="hero">
     <div class="row"><div><h1 id="title">Connecting</h1><p class="muted" id="sub">&nbsp;</p></div>
-      <label class="sw push" title="Light on or off"><input type="checkbox" id="on" aria-label="Light on"><i></i></label></div>
+      <button class="push moon" id="moon" aria-pressed="false" title="Night mode"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M20.5 14.6A8.6 8.6 0 0 1 9.4 3.5a.7.7 0 0 0-1-.8 9.8 9.8 0 1 0 12.9 12.9.7.7 0 0 0-.8-1z"/></svg><span>Night</span></button>
+      <label class="sw" title="Light on or off"><input type="checkbox" id="on" aria-label="Light on"><i></i></label></div>
     <div class="lamp"><canvas class="halo" id="halo" width="27" height="1"></canvas><canvas class="lit" id="lit" width="27" height="1"></canvas></div>
     <div class="bright"><span>Brightness</span><input type="range" id="master" min="1" max="100" aria-label="Brightness"><b id="masterv"></b></div>
   </section>
@@ -55,6 +56,14 @@
       <div class="two"><label>Show "Complete" for (sec)<input type="number" id="hold" min="0" max="3600"></label><label>Light off after print (min)<input type="number" id="offMin" min="0" max="1440"></label></div>
       <p class="small muted">0 minutes means the light stays on.</p>
       <p class="small muted">You can leave the IP empty: the bar takes the printer it finds. If that printer gets a new address, the bar finds it again by its name.</p></div>
+    <div class="card" id="nightcard"><h2>Night mode</h2>
+      <label class="sw">Night mode now<input type="checkbox" id="non"><i></i></label>
+      <label class="sw">Switch by itself<input type="checkbox" id="nauto"><i></i></label>
+      <div class="two" id="ntimes"><label>From<input type="time" id="nfrom"></label><label>Until<input type="time" id="nto"></label></div>
+      <p class="small muted" id="nclock"></p>
+      <label>At night<select id="nmode"><option value="0">Keep the lights, dimmed</option><option value="1">One calm night light</option><option value="2">Lights off</option></select></label>
+      <div class="two"><label id="nbl">Night brightness <b id="nbv"></b><input type="range" id="nbright" min="1" max="60"></label><label id="ngl">Night light colour<input type="color" id="nglow"></label></div>
+      <label class="sw" id="nal">Still show errors, pauses and empty spools<input type="checkbox" id="nalert"><i></i></label></div>
     <div class="card"><h2>From your G-code</h2><p class="small muted">Put this line anywhere in a print, for example in the slicer's layer-change G-code. Any effect name works.</p><code>M117 light Fireworks</code><p class="small muted">And this one to go back to normal:</p><code>M117 light auto</code></div>
     <div class="card"><h2>The bar</h2>
       <label>Direction<select id="reverse"><option value="1">Normal</option><option value="0">Flipped</option></select></label><p class="small muted">Flip it if the progress bar fills from right to left.</p>

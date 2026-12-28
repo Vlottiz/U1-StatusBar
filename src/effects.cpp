@@ -1343,6 +1343,9 @@ bool fxSplitDemo(float t, uint8_t &scene, float &nozzle, float &bed) {
   return t < 18;
 }
 
+static float nightTo = -1, nightB = 0, nightA = 0;
+void fxNight(float b, bool now) { if (nightTo < 0 && nightA <= 0 && b >= 0) nightB = b; nightTo = b; if (now) { nightA = b >= 0; if (b >= 0) nightB = b; } }
+
 static uint8_t shownPx[MAX_LEDS][3];
 static int shownN = 0;
 int fxLastFrame(uint8_t *dst) { int n = shownN; memcpy(dst, shownPx, n * 3); return n; }
@@ -1407,7 +1410,10 @@ void fxFrame(const FxInputs &in) {
   }
 
   // master brightness, gamma, power limit
-  float master = cfg.on ? cfg.master / 100.f : 0;
+  nightA = clamp01(nightA + (nightTo >= 0 ? dt : -dt) / 2);
+  if (nightTo >= 0) nightB += (nightTo - nightB) * clamp01(dt * 3);
+  float day = cfg.master / 100.f;
+  float master = cfg.on ? day + (fminf(nightB, day) - day) * ease(nightA) : 0;      // never brighter than by day
   static uint8_t px[MAX_LEDS][3];
   uint32_t sum = 0;
   for (int i = 0; i < n; i++) {

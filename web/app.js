@@ -135,12 +135,13 @@ function title() {
   if (S.split === 1) $('sub').textContent = 'Nozzle ' + pc(S.nozzle) + ', bed ' + pc(S.bed);
   if (S.split === 2) $('sub').textContent = 'Nozzle warming up, ' + pc(S.nozzle);
   if (S.split === 3) $('sub').textContent = 'Both at temperature';
+  if (C.night.on && !S.demo) $('sub').textContent = 'Night mode' + (C.night.auto && S.clock >= 0 ? ' until ' + nice(C.night.to) : '') + (C.night.mode === 0 ? ', ' + $('sub').textContent : '');
   $('demo').textContent = S.demo ? 'Stop' : 'Play them all'; $('demo').classList.toggle('primary', !!S.demo);
   $('dot').className = S.link ? 'ok' : 'wait'; $('dot').title = S.link ? 'Connected to the printer' : 'Not connected to a printer';
   $('apnote').hidden = !S.ap; $('ver').textContent = S.fw; now();
 }
 async function status() {
-  try { S = await get('/api/status'); title(); $('plink').textContent = S.link ? 'Connected on port ' + S.port : S.why || ''; $('plink').className = 'small ' + (S.link ? 'good' : 'bad');
+  try { S = await get('/api/status'); if (!pend.night && S.night !== undefined) { C.night.on = S.night; } if (!$('nightcard').contains(document.activeElement) || document.activeElement.type === 'checkbox') night(); title(); $('plink').textContent = S.link ? 'Connected on port ' + S.port : S.why || ''; $('plink').className = 'small ' + (S.link ? 'good' : 'bad');
     if (S.port && S.port !== C.printerPort) { const f = $('printerPort'); if (+f.value === C.printerPort) f.value = S.port; C.printerPort = S.port; }
     if (S.printer && !C.printerHost) { const c = await get('/api/config'); C.printerHost = c.printerHost; C.printerPort = c.printerPort; if ($('savebar').hidden) fields(); toast('Found your printer'); } } catch (e) { $('title').textContent = 'Connecting'; $('sub').textContent = 'The bar is not answering'; $('dot').className = ''; $('dot').title = 'The bar is not answering'; }
   setTimeout(status, 2000);
@@ -162,9 +163,41 @@ const NUM = ['printerPort', 'hold', 'offMin', 'mic', 'leds', 'order', 'power'], 
 function fields() {
   NUM.concat(TXT).forEach(k => $(k).value = C[k]); $('litn').value = C.lit; $('reverse').value = C.reverse ? 1 : 0; $('pass').value = ''; $('hostv').textContent = C.host; $('micv').textContent = C.mic + '%';
   $('on').checked = C.on; $('master').value = C.master; $('masterv').textContent = C.master + '%'; ['volv', 'vol', 'sensv', 'sens'].forEach((k, i, a) => { if (!(i % 2)) $(k).textContent = $(a[i + 1]).value + '%'; });
-  document.querySelectorAll('input[type=range]').forEach(fill); $('savebar').hidden = true;
+  night(); document.querySelectorAll('input[type=range]').forEach(fill); $('savebar').hidden = true;
 }
-$('v-setup').addEventListener('input', e => { if (e.target.type === 'file') return; $('savebar').hidden = false; $('micv').textContent = $('mic').value + '%'; });
+/* ---------- night mode ---------- */
+const hhmm = m => String(m / 60 | 0).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+const nice = m => new Date(2020, 0, 1, m / 60 | 0, m % 60).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+function night() {
+  const N = C.night; $('non').checked = N.on; $('nauto').checked = N.auto; $('nfrom').value = hhmm(N.from); $('nto').value = hhmm(N.to); $('nmode').value = N.mode; $('nbright').value = N.bright; $('nbv').textContent = N.bright + '%'; $('nglow').value = '#' + N.glow; $('nalert').checked = N.alert;
+  $('ntimes').hidden = !N.auto; $('ngl').hidden = N.mode !== 1; $('nbl').hidden = N.mode === 2 && !N.alert; $('nal').hidden = N.mode === 0; fill($('nbright'));
+  $('moon').classList.toggle('primary', N.on); $('moon').setAttribute('aria-pressed', N.on);
+  $('nclock').hidden = !N.auto; $('nclock').textContent = S.clock >= 0 ? 'The bar\'s clock says ' + nice(S.clock) + '. ' + (N.from === N.to ? 'Pick two different times.' : N.on ? 'Night mode ends at ' + nice(N.to) + '.' : 'Night mode starts at ' + nice(N.from) + '.') : 'The bar gets the time from your printer.';
+}
+const setNight = o => { Object.assign(C.night, o); push({ night: Object.assign({}, pend.night, o) }); night(); };
+$('moon').onclick = () => { setNight({ on: !C.night.on }); title(); };
+$('non').onchange = () => { setNight({ on: $('non').checked }); title(); };
+$('nauto').onchange = () => setNight({ auto: $('nauto').checked });
+for (const [id, k] of [['nfrom', 'from'], ['nto', 'to']]) $(id).onchange = () => { const v = $(id).value.split(':'); if (v.length > 1) setNight({ [k]: v[0] * 60 + +v[1] }); };
+$('nmode').onchange = () => setNight({ mode: +$('nmode').value }); $('nbright').oninput = () => setNight({ bright: +$('nbright').value });
+$('nglow').oninput = () => setNight({ glow: $('nglow').value.slice(1).toUpperCase() }); $('nalert').onchange = () => setNight({ alert: $('nalert').checked });
+// The time zone as a rule the bar understands, so it changes its clock in spring and autumn without this page.
+function zoneRule(zone, year) {
+  const f = new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' });
+  const off = t => { const p = {}; f.formatToParts(t).forEach(x => p[x.type] = +x.value); return Math.round((Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - Math.floor(t / 6e4) * 6e4) / 6e4); };
+  const txt = m => { const a = Math.abs(m); return (m < 0 ? '-' : '') + (a / 60 | 0) + (a % 60 ? ':' + String(a % 60).padStart(2, '0') : ''); };
+  const shifts = y => { const r = []; let a = Date.UTC(y, 0, 1); const end = Date.UTC(y + 1, 0, 1); while (a < end) { let b = Math.min(a + 7 * 864e5, end), was = off(a); if (off(b) !== was) { let lo = a, hi = b; while (hi - lo > 6e4) { const m = Math.floor((lo + hi) / 12e4) * 6e4; if (off(m) === was) lo = m; else hi = m; } r.push({ was, to: off(hi), d: new Date(hi + was * 6e4) }); } a = b; } return r; };
+  const now = off(Date.UTC(year, 6, 1)), S1 = shifts(year);
+  if (S1.length !== 2) return 'STD' + txt(-off(Date.now()));
+  const rule = up => { const all = [0, 1, 2, 3, 4, 5].map(k => shifts(year + k).find(x => (x.to > x.was) === up)).filter(Boolean).map(x => x.d), d = all[0]; if (all.length < 6) return null;
+    const last = all.every(x => x.getUTCDate() + 7 > new Date(Date.UTC(x.getUTCFullYear(), x.getUTCMonth() + 1, 0)).getUTCDate()), w = last ? 5 : Math.ceil(d.getUTCDate() / 7);
+    if (!all.every(x => x.getUTCMonth() === d.getUTCMonth() && x.getUTCDay() === d.getUTCDay() && (last || Math.ceil(x.getUTCDate() / 7) === w))) return null;
+    return 'M' + (d.getUTCMonth() + 1) + '.' + w + '.' + d.getUTCDay() + '/' + txt(d.getUTCHours() * 60 + d.getUTCMinutes()); };
+  const std = Math.min(S1[0].was, S1[0].to), dst = Math.max(S1[0].was, S1[0].to), a = rule(true), b = rule(false);
+  return a && b ? 'STD' + txt(-std) + 'DST' + txt(-dst) + ',' + a + ',' + b : 'STD' + txt(-off(Date.now()));
+}
+async function clock() { try { const d = new Date(), tz = zoneRule(Intl.DateTimeFormat().resolvedOptions().timeZone, d.getFullYear()); if ((await send('/api/time', { t: Math.round(d / 1000), tz })).ok) C.tz = tz; } catch (e) {} }
+$('v-setup').addEventListener('input', e => { if (e.target.type === 'file' || e.target.closest('#nightcard')) return; $('savebar').hidden = false; $('micv').textContent = $('mic').value + '%'; });
 $('save').onclick = async () => {
   const b = { lit: +$('litn').value, reverse: $('reverse').value === '1', save: 1 };
   NUM.forEach(k => b[k] = +$(k).value); TXT.forEach(k => b[k] = k === 'ssid' ? $(k).value : $(k).value.trim()); if ($('pass').value) b.pass = $('pass').value; else if (b.ssid !== C.ssid) b.pass = '';
@@ -231,6 +264,7 @@ function listen() {
 /* ---------- start ---------- */
 async function load() {
   C = await get('/api/config'); mode = C.manual ? (C.triple ? 'three' : 'one') : 'follow'; FX.n = C.leds; fields(); cards();
+  clock();
   gallery($('gallery'), C.manual && !C.triple ? C.manualLook.effect : -1, l => { C.on = true; $('on').checked = true; C.manual = true; C.triple = false; C.manualLook = Object.assign({}, C.manualLook, l); mode = 'one'; push({ on: true, manual: true, triple: false, manualLook: C.manualLook }); cards(); title(); });
 }
 (async function start() {

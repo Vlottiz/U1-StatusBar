@@ -21,6 +21,8 @@ void fxSetTriple(const Look *looks);
 enum SplitScene : uint8_t { SP_NONE = 0, SP_START, SP_TOOL, SP_READY };
 #define READY_S 2.8f           // length of the "both at temperature" animation
 void fxSplit(uint8_t scene);
+// Night brightness 0..1, below 0 = normal. Fades over about two seconds; now = at once.
+void fxNight(float bright, bool now = false);
 // A made-up warm-up and tool change to show it without printing. t in seconds; false = over.
 bool fxSplitDemo(float t, uint8_t &scene, float &nozzle, float &bed);
 // Render one frame and push it to the strip.

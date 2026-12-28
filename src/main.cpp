@@ -11,6 +11,7 @@
 #include "effects.h"
 #include "steps.h"
 #include "moonraker.h"
+#include "night.h"
 #include <DNSServer.h>
 #include "fx_list.h"
 #include "web_assets.h"
@@ -181,6 +182,7 @@ static void pollPrinter() {
                    "&webhooks&machine_state_manager&toolhead=extruder&display_status", d, 1000, 2000);
   if (code != 200) { printerLink = false; findPort(host, port, code); return; }
   linkWhy[0] = 0;
+  clockSet(httpDate(mkDate), 1);
   JsonVariantConst s = d["result"]["status"];
   if (s.isNull()) { printerLink = false; return; }
   printerLink = true;
@@ -382,10 +384,13 @@ static void setupWeb() {
       }
     }
     String oldPrinter = cfg.printerHost;
+    NightCfg oldN = cfg.night;
     String oldHost = cfg.host, oldSsid = cfg.ssid, oldPass = cfg.pass;
     xSemaphoreTake(cfgMx, portMAX_DELAY);
     bool parsed = configFromJson(b);
     if (parsed && cfg.printerHost != oldPrinter) cfg.printerName = "";    // a different printer: learn its name again
+    NightCfg &n = cfg.night;                 // new times count from now on, whatever the switch was
+    if (n.autoOn && (!oldN.autoOn || n.from != oldN.from || n.to != oldN.to) && clockMinute() >= 0) n.sched = n.on = inNight(clockMinute(), n.from, n.to);
     xSemaphoreGive(cfgMx);
     if (!parsed) { server.send(400, "text/plain", "bad json"); return; }
     JsonDocument d; deserializeJson(d, b);
@@ -415,6 +420,13 @@ static void setupWeb() {
     demoOn = false; previewActive = false; splitDemoAt = max(1UL, millis());
     server.send(200, "text/plain", "ok");
   });
+  // the browser's time and time zone, sent when the page opens
+  server.on("/api/time", HTTP_POST, [] {
+    JsonDocument d; bool ok = !deserializeJson(d, server.arg("plain"));
+    if (ok && d["tz"].is<const char *>() && cfg.tz != (const char *)d["tz"]) { cfg.tz = String((const char *)d["tz"]).substring(0, 48); clockZone(); ok = configSave(); }
+    if (d["t"].is<uint32_t>()) clockSet(d["t"], 2);
+    server.send(ok ? 200 : 500, "text/plain", ok ? "ok" : "could not save");
+  });
   server.on("/api/scan", HTTP_POST, [] { startScan(); server.send(200, "text/plain", "ok"); });
   server.on("/api/scan", HTTP_GET, [] {
     JsonDocument d;
@@ -443,7 +455,7 @@ static void setupWeb() {
     JsonDocument d;
     d["state"] = stateName(shownState == ST_OFFLINE ? ST_OFFLINE : pstate); d["shown"] = stateName(shownState); d["link"] = printerLink; d["progress"] = fxin.progress;
     d["ip"] = apMode ? WiFi.softAPIP().toString() : WiFi.localIP().toString();
-    d["demo"] = demoOn ? effectName(demoIdx) : ""; d["ap"] = apMode; d["order"] = orderFx; d["split"] = splitNow; d["nozzle"] = fxin.nozzle; d["bed"] = fxin.bed; d["heat"] = fxin.heat; d["mic"] = micOk;
+    d["demo"] = demoOn ? effectName(demoIdx) : ""; d["ap"] = apMode; d["order"] = orderFx; d["night"] = cfg.night.on; d["clock"] = clockMinute(); d["split"] = splitNow; d["nozzle"] = fxin.nozzle; d["bed"] = fxin.bed; d["heat"] = fxin.heat; d["mic"] = micOk;
     d["printer"] = cfg.printerHost.length() > 0; d["port"] = cfg.printerPort; d["why"] = printerLink || !cfg.printerHost.length() ? "" : !isPrivateIp(cfg.printerHost) ? "Use the printer's IP address on your own network" : (const char *)linkWhy; d["heap"] = ESP.getFreeHeap(); d["fw"] = FW_VERSION;
     String o; serializeJson(d, o); sendJson(o);
   });
@@ -538,6 +550,7 @@ static void printerTask(void *) {
 void setup() {
   cfgMx = xSemaphoreCreateMutex();
   configLoad();
+  clockZone();
   fxBegin();
   micBegin();
   wifiBegin();
@@ -555,6 +568,7 @@ void loop() {
     if (millis() - lastTry > 10000) { lastTry = millis(); WiFi.reconnect(); }
   }
   if (saveNeeded) { saveNeeded = false; configSave(); }
+  if (nightTick(cfg.night, clockMinute())) configSave();
   autoPrinter();
   micUpdate();
 
@@ -591,6 +605,14 @@ void loop() {
       chosen = &orderLook;
     }
   }
+  // ---- night ----
+  Look glowLook; glowLook.effect = FX_SOLID; glowLook.c1 = cfg.night.glow; glowLook.c2 = 0; glowLook.speed = 50; glowLook.bright = 100;
+  bool tryOut = previewActive || demoOn || splitDemoAt || apMode;            // things you ask for on the page show at full strength
+  bool calm = cfg.night.on && !tryOut;
+  bool alarm = cfg.night.alert && !cfg.manual && linked && (shown == ST_ERROR || shown == ST_PAUSED || shown == ST_RUNOUT);
+  bool hush = calm && cfg.night.mode != NM_DIM && !alarm;
+  if (hush && cfg.night.mode == NM_GLOW) chosen = &glowLook;
+  fxNight(!calm ? -1 : hush && cfg.night.mode == NM_OFF ? 0 : cfg.night.bright / 100.f, tryOut);
   Look demoLook;
   if (demoOn) {
     if (demoAt == 0 || millis() - demoAt >= demoMs) {
@@ -621,7 +643,7 @@ void loop() {
   }
   if (splitNow == SP_START || splitNow == SP_READY || showing) shown = ST_PRINTING;   // what comes out from under it
   if (splitNow != SP_NONE || showing) chosen = &cfg.states[shown];
-  bool trio = !showing && !demoOn && !previewActive && cfg.manual && cfg.triple;
+  bool trio = !(hush && cfg.night.mode == NM_GLOW) && !showing && !demoOn && !previewActive && cfg.manual && cfg.triple;
   // Effects that follow a print get told what the printer is doing. Not in demo mode or a preview, and an effect that is
   // always on does not sit in "done" after a print.
   bool follows = chosen == &cfg.states[shown], always = trio || chosen == &cfg.manualLook;

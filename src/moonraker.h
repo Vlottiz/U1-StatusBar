@@ -3,6 +3,7 @@
 #include <HTTPClient.h>
 
 // Moonraker listens on 7125. The printer's web page on port 80 (Fluidd, Mainsail) normally passes the same calls on.
+static char mkDate[32] = "";      // when the last answer was sent, by the printer's clock
 static const uint16_t MK_PORTS[] = {7125, 80};
 
 // One call. Returns the HTTP code (200 only when the answer really is Moonraker's), or below 0 when nothing answered.
@@ -10,7 +11,9 @@ static int mkGet(const String &host, uint16_t port, const char *path, JsonDocume
   HTTPClient http;
   http.setConnectTimeout(connectMs); http.setTimeout(readMs);
   if (!http.begin("http://" + host + ":" + String(port) + path)) return -1;
+  static const char *want[] = {"Date"}; http.collectHeaders(want, 1);
   int code = http.GET();
+  if (code > 0 && http.header("Date").length()) strncpy(mkDate, http.header("Date").c_str(), sizeof mkDate - 1);
   if (code == 200 && (deserializeJson(d, http.getString()) || !d["result"].is<JsonObject>())) code = -100;   // some other web page
   http.end();
   return code;

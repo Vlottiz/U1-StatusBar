@@ -14,7 +14,7 @@
 #define PIN_I2S_DIN    10
 
 #define FW_NAME        "Pulsar"
-#define FW_VERSION     "1.2.1"
+#define FW_VERSION     "1.3.0"
 
 // ---- Effects ----
 enum EffectId : uint8_t {
@@ -61,6 +61,17 @@ struct SplitCfg {
   uint8_t anim = RA_MEET;       // what happens when both are at temperature
 };
 
+enum NightMode : uint8_t { NM_DIM = 0, NM_GLOW, NM_OFF };
+struct NightCfg {
+  bool on = false;              // night mode is on right now
+  bool autoOn = false;          // follow the clock
+  bool sched = false;           // what the clock said last (see night.h)
+  uint16_t from = 22 * 60, to = 7 * 60;   // minutes since midnight
+  uint8_t mode = NM_DIM, bright = 15;
+  uint32_t glow = 0xFF6A20;     // colour of the night light
+  bool alert = true;            // errors, pauses and empty spools still show (dimmed) in glow and off
+};
+
 struct Config {
   // lights
   bool on = true;
@@ -75,6 +86,8 @@ struct Config {
   Look states[ST_COUNT];
   uint32_t steps = ~(1u << ST_LAST);  // bit per state: which steps may take over the light. "Almost done" starts off: it would cut in on the printing look
   SplitCfg split;
+  NightCfg night;
+  String tz;                    // time zone rule, from the browser
   bool triple = false;          // "three in one": the bar is split in three and each third shows its own look (only while Always on)
   Look tripleLooks[3];
   uint16_t completeHoldS = 120; // show "complete" this long, then idle

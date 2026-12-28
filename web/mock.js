@@ -2,7 +2,7 @@
 {
   const wasm = Uint8Array.from(atob('{{WASM}}'), c => c.charCodeAt(0)), meta = {{META}};
   const L = (n, c1, c2, speed, bright) => { const i = meta.effects.findIndex(e => e[0] === n), e = meta.effects[i]; return { effect: i, c1: c1 || e[2], c2: c2 || e[3], speed: speed || 50, bright: bright || 100, react: false, band: 0 }; };
-  const cfg = { on: true, master: 70, reverse: true, leds: 27, lit: 0, order: 0, power: 550, manual: false, hold: 120, offMin: 0, mic: 50, triple: false, ssid: 'Home', host: 'pulsar', printerHost: '192.168.1.50', printerPort: 7125, hasPass: true, split: { start: true, tool: true, pre: true, centre: false, anim: 0, nozzle: 'FF7020', bed: '40A0FF', ready: '50FF90' },
+  const cfg = { on: true, master: 70, reverse: true, leds: 27, lit: 0, order: 0, power: 550, manual: false, hold: 120, offMin: 0, mic: 50, triple: false, ssid: 'Home', host: 'pulsar', printerHost: '192.168.1.50', printerPort: 7125, hasPass: true, tz: '', night: { on: false, auto: false, from: 1320, to: 420, mode: 0, bright: 15, glow: 'FF6A20', alert: true }, split: { start: true, tool: true, pre: true, centre: false, anim: 0, nozzle: 'FF7020', bed: '40A0FF', ready: '50FF90' },
     manualLook: L('Orbit'), tripleLooks: [L('Campfire'), L('Aurora'), L('Comet')],
     states: [L('Twinkling stars', 0, 0, 30, 50), L('Orbit', 0, 0, 30, 70), L('Heat-up'), L('Layer by layer'), L('Breathing', 'FF8000'), L('Hyperspace jump'), L('Red alert'), L('Homing'), L('Bed probe'), L('Nozzle wipe'), L('Filament in'), L('Filament out'), L('Sonar', 'B090FF', '080014'), L('Tool swap'), L('Layer by layer', '8090FF', 'FFD060', 35), L('Progress bar', '60FF90', '004020', 70), L('Flashing', 'FF6000', '100400', 25), L('Breathing', 'FF2040', '000000', 40, 80), L('Heat-up', '2040FF', 'FF3010', 25, 60)], steps: ~(1 << 15) >>> 0 };
   let splitAt = 0;
@@ -19,7 +19,9 @@
     else if (preview && now < prevT) px = draw(0, preview, n, now, dt, 0, .4);
     else if (cfg.manual && cfg.triple) { const z = n / 3 | 0; px = [].concat(...[z, z, n - 2 * z].map((m, k) => draw(k + 1, cfg.tripleLooks[k], m, now, dt, 0, u))); }
     else px = draw(0, cfg.manual ? cfg.manualLook : cfg.states[3], n, now, dt, 2, u);
-    return px.map(v => Math.round(255 * Math.pow(v / 255 * (cfg.on ? cfg.master / 100 : 0), 1.8)).toString(16).padStart(2, '0')).join('');
+    const nt = cfg.night, calm = nt.on && !demo && !(preview && now < prevT) && !(splitAt && st < 18); if (calm && nt.mode === 1) for (let i = 0; i < px.length; i++) px[i] = parseInt(nt.glow.substr(i % 3 * 2, 2), 16);
+    const bright = calm ? nt.mode === 2 ? 0 : Math.min(nt.bright, cfg.master) : cfg.master;
+    return px.map(v => Math.round(255 * Math.pow(v / 255 * (cfg.on ? bright / 100 : 0), 1.8)).toString(16).padStart(2, '0')).join('');
   };
   const real = window.fetch;
   window.fetch = async (url, o = {}) => {
@@ -27,12 +29,12 @@
     if (p === '/fx.wasm') return new Response(wasm);
     if (!p.startsWith('/api/')) return real(url, o);
     if (p === '/api/meta') return J(meta);
-    if (p === '/api/config') { if (isPost) { if (body.manual !== undefined || body.states || body.manualLook) demo = 0; if (body.manual !== undefined) preview = null; delete body.live; delete body.save; Object.assign(cfg, structuredClone(body)); return new Response('ok'); } return J(cfg); }
+    if (p === '/api/config') { if (isPost) { if (body.manual !== undefined || body.states || body.manualLook) demo = 0; if (body.manual !== undefined) preview = null; if (body.night) { const o = cfg.night, n = body.night = Object.assign({}, o, body.night), d = new Date(), m = d.getHours() * 60 + d.getMinutes(); if (n.auto && (!o.auto || n.from !== o.from || n.to !== o.to)) n.on = n.from <= n.to ? m >= n.from && m < n.to : m >= n.from || m < n.to; } delete body.live; delete body.save; Object.assign(cfg, structuredClone(body)); return new Response('ok'); } return J(cfg); }
     if (p === '/api/preview') { demo = 0; preview = Object.assign({ speed: 50, bright: 100 }, body); prevT = performance.now() + 13000; return new Response('ok'); }
     if (p === '/api/split') { demo = 0; preview = null; splitAt = performance.now() + 1000; return new Response('ok'); }
     if (p === '/api/demo') { demo = body.on ? 1 : 0; demoT = 0; return new Response('ok'); }
     if (p === '/api/frame') return new Response(frame());
-    if (p === '/api/status') { S.progress = (.42 + (performance.now() - t0) / 240000) % 1; return J({ state: 'Printing', shown: 'Printing', link: true, progress: S.progress, heat: 1, demo: demo ? meta.effects[demo][0] : '', ap: false, printer: true, port: 7125, why: '', fw: 'preview' }); }
+    if (p === '/api/status') { S.progress = (.42 + (performance.now() - t0) / 240000) % 1; return J({ state: 'Printing', shown: 'Printing', link: true, progress: S.progress, heat: 1, demo: demo ? meta.effects[demo][0] : '', ap: false, printer: true, night: cfg.night.on, clock: new Date().getHours() * 60 + new Date().getMinutes(), port: 7125, why: '', fw: 'preview' }); }
     if (p === '/api/scan') return isPost ? new Response('ok') : J({ state: 2, list: [{ ip: '192.168.1.50', name: 'Snapmaker U1', port: 7125 }] });
     if (p === '/api/wifi') return isPost ? new Response('ok') : J({ busy: false, list: [{ ssid: 'Home', rssi: -52 }, { ssid: 'Garage', rssi: -71 }] });
     return new Response('ok');
