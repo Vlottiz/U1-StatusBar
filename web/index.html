@@ -54,7 +54,7 @@
       <div class="two"><label>Printer IP<input id="printerHost" placeholder="192.168.x.x" inputmode="decimal"></label><label>Port<input type="number" id="printerPort"></label></div><p id="plink" class="small"></p>
       <p class="small muted">If this port does not answer, the bar tries 7125 and 80 and keeps the one that works.</p>
       <div class="two"><label>Show "Complete" for (sec)<input type="number" id="hold" min="0" max="3600"></label><label>Light off after print (min)<input type="number" id="offMin" min="0" max="1440"></label></div>
-      <p class="small muted">0 minutes means the light stays on.</p>
+      <p class="small muted">0 minutes means the light stays on. After "Complete" comes the cooling light, until the nozzles are below 60° and the bed is below 45°. Then "Complete" comes back.</p>
       <p class="small muted">You can leave the IP empty: the bar takes the printer it finds. If that printer gets a new address, the bar finds it again by its name.</p></div>
     <div class="card" id="nightcard"><h2>Night mode</h2>
       <label class="sw">Night mode now<input type="checkbox" id="non"><i></i></label>

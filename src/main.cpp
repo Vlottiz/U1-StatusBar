@@ -577,8 +577,8 @@ void loop() {
   if (printerLink) { linkAt = millis(); linked = true; } else if (millis() - linkAt > 10000) linked = false;
 
   // complete -> idle after the hold time
-  PState shown = pstate;
-  if (shown == ST_COMPLETE && cfg.completeHoldS > 0 && millis() - completeAt > cfg.completeHoldS * 1000UL) shown = ST_IDLE;
+  static AfterPrint after;
+  PState shown = after.update(pstate, cfg.completeHoldS > 0 && millis() - completeAt > cfg.completeHoldS * 1000UL, stepNow == ST_COOL && (cfg.steps >> ST_COOL & 1));
   if (!linked) shown = cfg.printerHost.length() ? ST_OFFLINE : ST_IDLE;
   int8_t step = linked ? stepNow : -1;
   if (step == ST_COOL && shown == ST_COMPLETE) step = -1;               // let "complete" have its time first

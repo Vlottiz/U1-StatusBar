@@ -89,6 +89,66 @@ static void splitBar() {
   scene("nozzle hot, maybe the bed is next", 1, 0, 1, 0, "printing", 20, 0, 220, 220, 20, 0, "extruder", 0, 0);
   scene("no bed heat after 3 s: ready", 0, 1, -1, 0, "printing", 20, 0, 220, 220, 20, 0, "extruder", 0, 0, 3500);
 }
+// The start of a real U1 file (Orca, PLA, nozzle 2): purge at 220, clean and probe at 130 to 170, then 220 for the print.
+static void prep(const char *what, int want, int readyWant, float nz, int bed, int n, int t, int layer, int used, int total = 240, int act = 0, uint32_t dt = 9000) {
+  now += dt; JsonDocument d; JsonObject s = d.to<JsonObject>();
+  s["print_stats"]["state"] = "printing"; s["print_stats"]["filament_used"] = used; s["print_stats"]["info"]["current_layer"] = layer;
+  if (total) s["print_stats"]["info"]["total_layer"] = total;
+  s["machine_state_manager"]["action_code"] = act; s["toolhead"]["extruder"] = "extruder1";
+  s["heater_bed"]["temperature"] = bed; s["heater_bed"]["target"] = 65; s["extruder1"]["temperature"] = n; s["extruder1"]["target"] = t;
+  W.update(d.as<JsonVariantConst>(), now);
+  bool ok = W.scene == want && (int)W.readyN == readyWant && (nz < 0 || fabsf(W.nozzle - nz) < 0.03f) && W.on == (want == 1); bad += !ok;
+  printf("%s real file: %-41s scene %d ready %u nozzle %.2f bed %.2f\n", ok ? "ok  " : "FAIL", what, W.scene, (unsigned)W.readyN, W.nozzle, W.bed);
+}
+static void realFile() {
+  W = HeatWatch(); W.want = 220;
+  prep("bed on, nozzle to 140", 1, 0, .24, 30, 72, 140, 0, 0);
+  prep("nozzle to 220 for the purge", 1, 0, .64, 60, 150, 220, 0, 0);
+  prep("220 and bed 65: only the purge", 1, 0, 1, 65, 220, 220, 0, 5);
+  prep("purging", 1, 0, 1, 65, 220, 220, 0, 25, 240, 134);
+  prep("a long purge or flow test", 1, 0, 1, 65, 220, 220, 0, 700, 240, 320);
+  prep("the photo: 168 of 170, bed 65, layer 0", 1, 0, .73, 65, 168, 170, 0, 25);
+  prep("cools to 130 to probe", 1, 0, .54, 65, 130, 130, 0, 25);
+  prep("bed mesh", 1, 0, .54, 65, 130, 130, 0, 25, 240, 256);
+  prep("220 for the print", 1, 0, .74, 65, 170, 220, 0, 25);
+  prep("purge line", 1, 0, 1, 65, 220, 220, 0, 40);
+  prep("layer 1: ready, once", 0, 1, -1, 65, 220, 220, 1, 40);
+  prep("layer 2", 0, 1, -1, 65, 220, 220, 2, 300);
+  W = HeatWatch(); W.want = 220;
+  prep("file without layers: warming up", 1, 0, .64, 65, 150, 220, 0, 0, 0);
+  prep("same, 220: purge looks ready", 0, 1, -1, 65, 220, 220, 0, 5, 0);
+  prep("same, down to 130: back to heating", 1, 1, .54, 65, 130, 130, 0, 25, 0);
+  W = HeatWatch(); W.want = 220;
+  prep("total but never a layer number: warming", 1, 0, 1, 65, 220, 220, 0, 100);
+  prep("does not stay in heating for ever", 0, 1, -1, 65, 220, 220, 0, 3100);
+}
+static void cool(const char *what, bool want, int bed, int n0, int n3, bool heaters = false) {
+  char j[400]; snprintf(j, sizeof j, "{\"print_stats\":{\"state\":\"complete\"},\"toolhead\":{\"extruder\":\"extruder\"},\"heater_bed\":{\"temperature\":%d},\"extruder\":{\"temperature\":%d},\"extruder3\":{\"temperature\":%d}}", bed, n0, n3);
+  JsonDocument d; deserializeJson(d, j); now += 9000; bool got = T.update(d.as<JsonVariantConst>(), ST_COMPLETE, 1, heaters, now) == ST_COOL;
+  bad += got != want; printf("%s cooling: %-43s %s\n", got == want ? "ok  " : "FAIL", what, got ? "COOLING" : "-");
+}
+static void after(const char *what, PState want, AfterPrint &a, PState st, bool held, bool c) {
+  PState got = a.update(st, held, c); bad += got != want; printf("%s after: %-45s %s\n", got == want ? "ok  " : "FAIL", what, N[got]);
+}
+static void cooling() {
+  T = StepTracker();
+  cool("bed 60, nozzle 200", true, 60, 200, 30);
+  cool("bed 44, nozzle 61", true, 44, 61, 30);
+  cool("bed 46, nozzle 59", true, 46, 59, 30);
+  cool("a parked nozzle still at 80", true, 44, 50, 80);
+  cool("bed 44, nozzle 59: done", false, 44, 59, 30);
+  cool("wobbles to 45.x: stays done", false, 46, 59, 30);
+  cool("the photo, 33 and 36", false, 36, 33, 30);
+  cool("heaters on again", false, 60, 200, 30, true);
+  cool("and off: cooling again", true, 60, 200, 30);
+  AfterPrint a;
+  after("printing", ST_PRINTING, a, ST_PRINTING, true, false);
+  after("complete, hot", ST_COMPLETE, a, ST_COMPLETE, false, true);
+  after("its time is over", ST_COOL, a, ST_COMPLETE, true, true);
+  after("cooled down", ST_COMPLETE, a, ST_COMPLETE, true, false);
+  after("cleared on the printer", ST_IDLE, a, ST_IDLE, true, false);
+  after("no cooling light: idle", ST_IDLE, a, ST_COMPLETE, true, false);
+}
 int main() {
   see("standing cold", -1, ST_IDLE, 0, false, U("standby", 0, "extruder", 22, 22, ""));
   see("homing", ST_HOMING, ST_PRINTING, 0, true, U("printing", 1, "extruder", 30, 30, ""));
@@ -114,5 +174,7 @@ int main() {
   see("other Klipper printer, layer unknown", -1, ST_PRINTING, .5, true, "{\"print_stats\":{\"state\":\"printing\",\"info\":{\"current_layer\":null}},\"machine_state_manager\":{},\"toolhead\":{\"extruder\":\"extruder\"},\"extruder\":{\"temperature\":210}}", 9000);
   heating();
   splitBar();
+  realFile();
+  cooling();
   printf(bad ? "%d FAILED\n" : "all good\n", bad); return bad;
 }

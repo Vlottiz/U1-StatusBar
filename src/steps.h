@@ -39,6 +39,11 @@ struct HeatWatch {
     if (!printing && strcmp(ps, "paused")) { begun = ready = warmed = false; toolAt = hotAt = 0; }
     if (strcmp(tl, tool)) { if (tool[0] && printing && (begun || ready)) toolAt = now; strncpy(tool, tl, sizeof tool - 1); }
 
+    // A start G-code can heat to full temperature just to purge, then cool down to clean and probe, and only then heat up for
+    // real (the U1 does). So if the file counts its layers, everything before layer 1 is still getting ready.
+    int layer = s["print_stats"]["info"]["current_layer"] | 0; float used = s["print_stats"]["filament_used"] | 0.f;
+    bool prep = (int)(s["print_stats"]["info"]["total_layer"] | 0) > 0 && layer < 1 && used < 3000;    // 3 m: a file that gives a total but never counts
+
     float tgt[5], frac[5], sum = 0; int n = 0, act = 1; anyOn = false;
     for (int i = 0; i < 5; i++) {
       float tmp = s[H[i]]["temperature"] | 0.f; tgt[i] = s[H[i]]["target"] | 0.f;
@@ -51,8 +56,8 @@ struct HeatWatch {
       if (low[i] || (!begun && !near_[i])) low[i] = !(tmp >= tgt[i] - 1 || (near_[i] && now - near_[i] > 8000));
       else low[i] = tmp < tgt[i] - 6;
       // One fixed scale: empty at room temperature (25), full at the target. Halfway means halfway.
-      // On hold for probing (below 170) the nozzle is measured against what the print will need.
-      float goal = i && !begun && tgt[i] < 170 && want > tgt[i] ? want : tgt[i];
+      // Until the print begins the nozzle is measured against what the print will need, also while it is held lower to clean or probe.
+      float goal = i && !begun && want > tgt[i] ? want : tgt[i];
       frac[i] = !low[i] && goal <= tgt[i] ? 1.f : constrain((tmp - 25) / fmaxf(goal - 25, 1), 0.f, 0.99f);
       sum += constrain(tmp / tgt[i], 0.f, 1.f); n++;
     }
@@ -62,14 +67,14 @@ struct HeatWatch {
     // before the print: the nozzle in use, or the hottest one if that is still off
     int noz = act;
     if (tgt[act] < 1) for (int i = 1; i < 5; i++) if (tgt[i] > tgt[noz]) noz = i;
-    if (!low[0] && !low[act] && ((int)(s["print_stats"]["info"]["current_layer"] | 0) >= 1 || (float)(s["print_stats"]["filament_used"] | 0.f) > 300)) begun = true;
+    if (!low[0] && !low[act] && !prep && (layer >= 1 || used > 300)) begun = true;
 
     int a = s["machine_state_manager"]["action_code"] | 0;
     bool room = a == 3 || a == 257;                                                            // U1: warming the chamber, or the bed before leveling
     // Below 170 is not a printing temperature: many printers stop at 140 to 160 to probe the bed.
-    bool hot = tgt[noz] >= 170 && !low[noz] && !low[0] && !room;
+    bool hot = tgt[noz] >= 170 && !low[noz] && !low[0] && !room && !prep;
     if (!hot) hotAt = 0; else if (!hotAt) hotAt = now;
-    if (ready && !begun && low[0]) ready = false;
+    if (ready && !begun && (low[0] || prep || (tgt[noz] >= 1 && tgt[noz] < 170))) ready = false;
     if (!ready && (begun || (hot && (tgt[0] > 0 || now - hotAt > 3000)))) { ready = true; if (warmed) readyN++; warmed = false; }
 
     if (!ready) { scene = 1; warmed = true; on = true; nozzle = frac[noz]; return; }
@@ -85,7 +90,9 @@ struct HeatWatch {
 
 // Finds out which step of a print is going on. No network in here: feed it the "status" part of Moonraker's answer.
 struct StepTracker {
-  float hot = 0;            // heat left in the bed and nozzles after a print, 1 = hot, 0 = safe to touch
+  static constexpr float COOL_BED = 45, COOL_NOZZLE = 60;   // below both of these a print has cooled down
+  float hot = 0;            // heat left in the bed and nozzles after a print, 1 = hot, 0 = cooled down
+  bool cooled = false;      // stays set until a heater goes on, so a reading that wobbles around the limit does not bring the light back
   char tool[16] = "";
   uint32_t toolAt = 0, cancelAt = 0, stepAt = 0;
   bool wasCancelled = false, first = true;
@@ -101,9 +108,10 @@ struct StepTracker {
     if (cancelled && !wasCancelled && !first) cancelAt = now ? now : 1;     // not when the bar starts up after an old cancelled print
     wasCancelled = cancelled; first = false;
 
-    hot = ((float)(s["heater_bed"]["temperature"] | 0.f) - 35) / 65;
-    for (const char *e : {"extruder", "extruder1", "extruder2", "extruder3"}) hot = fmaxf(hot, ((float)(s[e]["temperature"] | 0.f) - 45) / 175);
+    hot = ((float)(s["heater_bed"]["temperature"] | 0.f) - COOL_BED) / 55;
+    for (const char *e : {"extruder", "extruder1", "extruder2", "extruder3"}) hot = fmaxf(hot, ((float)(s[e]["temperature"] | 0.f) - COOL_NOZZLE) / 160);
     hot = constrain(hot, 0.f, 1.f);
+    if (heatersOn) cooled = false; else if (hot <= 0) cooled = true;
 
     int st = stepFromAction(s["machine_state_manager"]["action_code"] | 0);
     if (state == ST_ERROR) st = -1;
@@ -115,11 +123,23 @@ struct StepTracker {
       if (layer == 1) st = ST_FIRST;
     }
     else if (cancelled && state == ST_IDLE && cancelAt && now - cancelAt < 60000) st = ST_CANCEL;
-    else if (!heatersOn && hot > 0 && (state == ST_IDLE || state == ST_COMPLETE)) st = ST_COOL;
+    else if (!heatersOn && !cooled && (state == ST_IDLE || state == ST_COMPLETE)) st = ST_COOL;
 
     // Short gaps between two steps would make the light jump, so a step stays 2 seconds longer.
     if (st >= 0) { shown = st; stepAt = now; }
     else if (state == ST_ERROR || paused || state == ST_COMPLETE || state == ST_HEATING || now - stepAt > 2000) shown = -1;
     return shown;
+  }
+};
+
+// After a print: "complete" for the time you set, then the cooling light, and once cooled down "complete" again until the
+// print is cleared on the printer or the next one starts. Without a cooling light it goes to idle.
+struct AfterPrint {
+  bool cooling = false;
+  PState update(PState state, bool held, bool coolStep) {     // held: the time for "complete" is over
+    if (state != ST_COMPLETE) { cooling = false; return state; }
+    if (!held) return ST_COMPLETE;
+    if (coolStep) { cooling = true; return ST_COOL; }
+    return cooling ? ST_COMPLETE : ST_IDLE;
   }
 };
