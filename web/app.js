@@ -1,0 +1,211 @@
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const send = (url, body) => fetch(url, { method: 'POST', body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body) });
+const post = o => send('/api/config', o);
+const get = async u => (await fetch(u)).json();
+let C, EF = [], ST = [], S = {}, mode = 'follow';
+
+function toast(t) { const e = $('toast'); e.textContent = t; e.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => e.hidden = true, 1800); }
+const fill = r => r.style.setProperty('--v', (r.value - r.min) / (r.max - r.min) * 100 + '%');
+document.addEventListener('input', e => { if (e.target.type === 'range') fill(e.target); });
+
+// Changes show on the bar at once and are written to its memory when you stop fiddling.
+let liveT, saveT, pend = {};
+function push(o) {
+  Object.assign(pend, o);
+  clearTimeout(liveT); liveT = setTimeout(() => post(Object.assign({ live: 1 }, pend)).catch(() => {}), 80);
+  clearTimeout(saveT); saveT = setTimeout(async () => { const p = pend; pend = {}; let ok = false; try { ok = (await post(p)).ok; } catch (e) {} toast(ok ? 'Saved' : 'Could not save'); }, 1500);
+}
+
+/* ---------- effect gallery, used on the Effects tab and in the editor ---------- */
+function gallery(root, current, onpick) {
+  FX.drop(root); root.textContent = '';
+  const chips = el('div', 'chips'), grid = el('div', 'fx'), groups = ['All', ...new Set(EF.filter(e => e.on).map(e => e.group))], tiles = [];
+  EF.forEach((e, i) => {
+    if (!e.on) return;
+    const b = el('button'), c = el('canvas', 'mini'); b.append(c, el('span', '', e.name)); b.title = e.name + (e.flashy ? ' (flashes fast)' : ''); b._g = e.group; b._i = i;
+    FX.strip(c, { effect: i, c1: e.c1, c2: e.c2, speed: 50 });
+    b.onclick = () => { root.mark(i); onpick({ effect: i, c1: e.c1, c2: e.c2, speed: 50, bright: 100 }); };
+    grid.append(b); tiles.push(b);
+  });
+  groups.forEach((g, k) => { const b = el('button', k ? '' : 'on', g); b.onclick = () => { chips.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); tiles.forEach(t => t.hidden = k > 0 && t._g !== g); }; chips.append(b); });
+  root.mark = i => tiles.forEach(t => t.classList.toggle('on', t._i === i));
+  root.append(chips, grid); root.mark(current);
+}
+
+/* ---------- editor sheet ---------- */
+let back;
+function edit(title, look, opt, onchange) {
+  let cur = Object.assign({}, look); back = document.activeElement;
+  $('stitle').textContent = title; $('sheet').hidden = false; document.body.style.overflow = 'hidden';
+  const strip = FX.strip($('sprev'), cur, { fast: 1 });
+  const fire = () => { strip.look = cur; onchange(Object.assign({}, cur)); };
+  function tune() {
+    const t = $('stune'), e = EF[cur.effect]; t.textContent = '';
+    const color = (k, name) => { const l = el('label', '', name), i = el('input'); i.type = 'color'; i.value = '#' + cur[k]; i.oninput = () => { cur[k] = i.value.slice(1).toUpperCase(); fire(); }; l.append(i); return l; };
+    const range = (k, name) => { const l = el('label', '', name + ' '), b = el('b', '', cur[k] + '%'), i = el('input'); i.type = 'range'; i.min = 1; i.max = 100; i.value = cur[k]; fill(i); i.oninput = () => { cur[k] = +i.value; b.textContent = i.value + '%'; fire(); }; l.append(b, i); return l; };
+    if (e.colours > 0) t.append(color('c1', e.colours > 1 ? 'Colour 1' : 'Colour'));
+    if (e.colours > 1) t.append(color('c2', 'Colour 2'));
+    t.append(range('speed', 'Speed'), range('bright', 'Brightness'));
+    const sw = el('label', 'sw', 'React to sound'), c = el('input'); c.type = 'checkbox'; c.checked = !!cur.react; c.onchange = () => { cur.react = c.checked; fire(); }; sw.append(c, el('i')); t.append(sw);
+    if (opt.band) { const l = el('label', '', 'Follows the music'), s = el('select'); ['Nothing', 'Bass (drums)', 'Mids (instruments)', 'Highs (cymbals)'].forEach((n, k) => { const o = el('option', '', n); o.value = k; s.append(o); }); s.value = cur.band || 0; s.onchange = () => { cur.band = +s.value; fire(); }; l.append(s); t.append(l); }
+  }
+  tune(); gallery($('sgal'), cur.effect, l => { cur = Object.assign(cur, l); tune(); fire(); });
+  $('sheet').firstElementChild.scrollTop = 0; $('sdone').focus();
+}
+function closeSheet() { if ($('sheet').hidden) return; $('sheet').hidden = true; document.body.style.overflow = ''; FX.drop($('sheet')); cards(); if (back && back.isConnected) back.focus(); }
+$('sdone').onclick = closeSheet;
+$('sheet').onclick = e => { if (e.target === $('sheet')) closeSheet(); };
+addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
+
+/* ---------- lights ---------- */
+const lines = { Offline: 'Printer is off or out of reach', Idle: 'Printer is on, nothing to do', Heating: 'Warming up before a print', Printing: 'Print is running', Paused: 'Waiting for you', Complete: 'Print just finished', Error: 'Something went wrong' };
+function cards() {
+  const root = $('cards'); FX.drop(root); root.textContent = '';
+  const card = (name, line, look, opt, onchange) => {
+    const b = el('button', 'card state'), r = el('div', 'row'), c = el('canvas', 'mini'); r.append(el('h3', '', name), el('span', 'tag push', 'Now')); r.lastChild.hidden = true;
+    b.append(r, c, el('span', '', EF[look.effect].name), el('span', 'small muted', line)); b._s = name; root.append(b);
+    FX.strip(c, look, { inputs: opt.inputs }); b.onclick = () => edit(name, look, opt, onchange);
+  };
+  if (mode === 'follow') C.states.forEach((l, k) => card(ST[k], lines[ST[k]] || '', l, { inputs: t => ST[k] === 'Heating' ? { live: 1, heat: Math.min(1, (t % 9000) / 7500) } : ST[k] === 'Printing' ? { live: 2 } : {} }, n => { C.states[k] = n; send('/api/preview', n); push({ states: C.states }); }));
+  else if (mode === 'one') card('Always on', 'Same light whatever the printer does', C.manualLook, {}, n => { C.manualLook = n; push({ manual: true, triple: false, manualLook: n }); });
+  else ['Left', 'Middle', 'Right'].forEach((n, k) => card(n, ['Follows nothing', 'Follows the bass', 'Follows the mids', 'Follows the highs'][C.tripleLooks[k].band || 0], C.tripleLooks[k], { band: true }, l => { C.tripleLooks[k] = l; push({ manual: true, triple: true, tripleLooks: C.tripleLooks }); }));
+  $('mode').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.m === mode)); $('rand').hidden = mode !== 'three'; $('follow').classList.toggle('primary', mode === 'follow');
+  now();
+}
+function now() { document.querySelectorAll('.state').forEach(b => { const on = mode === 'follow' && b._s === (S.shown || S.state); b.classList.toggle('now', on); b.querySelector('.tag').hidden = !on; }); }
+function setMode(m) { mode = m; C.manual = m !== 'follow'; if (m !== 'follow') C.triple = m === 'three'; push(m === 'follow' ? { manual: false } : { manual: true, triple: m === 'three' }); cards(); title(); }
+$('mode').onclick = e => { if (e.target.dataset.m) setMode(e.target.dataset.m); };
+$('rand').onclick = () => {
+  const ok = EF.map((e, i) => i).filter(i => EF[i].on && !['Off', 'Solid', 'Progress bar', 'Sound reactive', 'Live band'].includes(EF[i].name)), p = [];
+  while (p.length < 3 && ok.length) p.push(ok.splice(Math.random() * ok.length | 0, 1)[0]);
+  C.tripleLooks = p.map((i, k) => ({ effect: i, c1: EF[i].c1, c2: EF[i].c2, speed: 50, bright: 100, react: false, band: C.tripleLooks[k].band || 0 }));
+  push({ manual: true, triple: true, tripleLooks: C.tripleLooks }); cards(); title();
+};
+$('follow').onclick = () => { setMode('follow'); $('gallery').mark(-1); };
+$('on').onchange = () => { C.on = $('on').checked; push({ on: C.on }); };
+$('master').oninput = () => { $('masterv').textContent = $('master').value + '%'; push({ master: +$('master').value }); };
+$('demo').onclick = async () => { S.demo = S.demo ? '' : '...'; await send('/api/demo', { on: !!S.demo, ms: 4000 }); title(); };
+
+/* ---------- live view ---------- */
+const lit = $('lit').getContext('2d'), halo = $('halo').getContext('2d');
+let busy = false;
+async function frame() {
+  if (busy || document.hidden) return; busy = true;
+  try {
+    const s = await (await fetch('/api/frame')).text(), n = s.length / 6 | 0, a = new Uint8Array(n * 3);
+    for (let i = 0; i < n * 3; i++) a[i] = 255 * Math.pow(parseInt(s.substr(i * 2, 2), 16) / 255, 1 / 1.8);   // undo the correction made for the LEDs, or it looks too dark on a screen
+    if (n) { FX.paint(lit, a); FX.paint(halo, a); }
+  } catch (e) {}
+  busy = false;
+}
+function title() {
+  const p = S.link && S.state === 'Printing' ? ' ' + Math.round(S.progress * 100) + '%' : S.state === 'Heating' ? ' ' + Math.round(S.heat * 100) + '%' : '';
+  const three = mode === 'three' && C.triple;
+  $('title').textContent = S.demo ? 'Playing them all' : S.ap && !C.manual ? 'Waiting for Wi-Fi' : S.printer || S.ap ? S.state + p : 'No printer yet';
+  const look = C.manual ? C.manualLook : C.states[Math.max(0, ST.indexOf(S.shown || S.state))];
+  $('sub').textContent = S.demo ? S.demo : S.ap && !C.manual ? 'Pick "One effect" to use it without Wi-Fi' : three ? 'Split in three' : EF[look.effect].name + (C.manual ? ', always on' : '');
+  $('demo').textContent = S.demo ? 'Stop' : 'Play them all'; $('demo').classList.toggle('primary', !!S.demo);
+  $('dot').className = S.link ? 'ok' : 'wait'; $('dot').title = S.link ? 'Connected to the printer' : 'Not connected to a printer';
+  $('apnote').hidden = !S.ap; $('ver').textContent = S.fw; now();
+}
+async function status() {
+  try { S = await get('/api/status'); title(); } catch (e) { $('title').textContent = 'Connecting'; $('sub').textContent = 'The bar is not answering'; $('dot').className = ''; $('dot').title = 'The bar is not answering'; }
+  setTimeout(status, 2000);
+}
+
+/* ---------- tabs ---------- */
+function view() {
+  const v = ['lights', 'effects', 'music', 'setup'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'lights';
+  document.querySelectorAll('.view').forEach(x => x.classList.toggle('on', x.id === 'v-' + v));
+  $('nav').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+  $('hero').hidden = v === 'setup';
+}
+$('nav').onclick = e => { if (e.target.dataset.v) { location.hash = e.target.dataset.v; scrollTo(0, 0); } };
+$('gowifi').onclick = () => { location.hash = 'setup'; setTimeout(() => $('wscan').click(), 50); };
+addEventListener('hashchange', view);
+
+/* ---------- setup ---------- */
+const NUM = ['printerPort', 'hold', 'offMin', 'mic', 'leds', 'order', 'power'], TXT = ['ssid', 'host', 'printerHost'];
+function fields() {
+  NUM.concat(TXT).forEach(k => $(k).value = C[k]); $('litn').value = C.lit; $('reverse').value = C.reverse ? 1 : 0; $('pass').value = ''; $('hostv').textContent = C.host; $('micv').textContent = C.mic + '%';
+  $('on').checked = C.on; $('master').value = C.master; $('masterv').textContent = C.master + '%'; ['volv', 'vol', 'sensv', 'sens'].forEach((k, i, a) => { if (!(i % 2)) $(k).textContent = $(a[i + 1]).value + '%'; });
+  document.querySelectorAll('input[type=range]').forEach(fill); $('savebar').hidden = true;
+}
+$('v-setup').addEventListener('input', e => { if (e.target.type === 'file') return; $('savebar').hidden = false; $('micv').textContent = $('mic').value + '%'; });
+$('save').onclick = async () => {
+  const b = { lit: +$('litn').value, reverse: $('reverse').value === '1', save: 1 };
+  NUM.forEach(k => b[k] = +$(k).value); TXT.forEach(k => b[k] = k === 'ssid' ? $(k).value : $(k).value.trim()); if ($('pass').value) b.pass = $('pass').value; else if (b.ssid !== C.ssid) b.pass = '';
+  const move = b.ssid !== C.ssid || b.pass !== undefined || b.host !== C.host;
+  let r; try { r = await post(b); } catch (e) { return toast('The bar is not answering'); }
+  if (!r.ok) return toast(r.status === 400 ? 'Printer IP must be on your own network' : 'Could not save');
+  Object.assign(C, b); delete C.pass; FX.n = C.leds; fields(); toast(move ? 'Restarting. Join your home Wi-Fi, then open http://' + C.host + '.local' : 'Saved'); if (move) clearTimeout(toast.t);
+};
+async function poll(url, button, label, box, row, done, none) {
+  if (button.disabled) return; button.disabled = true; button.textContent = 'Looking...'; box.textContent = '';
+  try { await send(url);
+    for (let i = 0; i < 40; i++) { await new Promise(r => setTimeout(r, 1000)); let s; try { s = await get(url); } catch (e) { continue; } if (done(s)) { box.textContent = ''; const seen = new Set(); s.list.forEach(x => { const b = row(x); if (b && !seen.has(b._k)) { seen.add(b._k); box.append(b); } }); if (!seen.size) box.append(el('p', 'small muted', none)); break; } }
+  } catch (e) { toast('The bar is not answering'); }
+  button.disabled = false; button.textContent = label;
+}
+$('wscan').onclick = () => poll('/api/wifi', $('wscan'), 'Find networks', $('wlist'), x => { if (!x.ssid) return; const b = el('button', '', x.ssid); b._k = x.ssid; b.append(el('span', 'small muted', (x.rssi > -60 ? 'Strong' : x.rssi > -75 ? 'Good' : 'Weak') + (x.open ? ', open' : ''))); b.onclick = () => { $('ssid').value = x.ssid; $('savebar').hidden = false; $('pass').focus(); }; return b; }, s => !s.busy, 'No networks found. The bar only sees 2.4 GHz Wi-Fi.');
+$('pscan').onclick = () => S.ap ? toast('Join your Wi-Fi first') : poll('/api/scan', $('pscan'), 'Find printers', $('plist'), x => { const b = el('button', '', x.name); b._k = x.ip; b.append(el('span', 'small muted', x.ip)); b.onclick = async () => { const r = await post({ printerHost: x.ip, printerPort: 7125 }); if (r.ok) { C.printerHost = $('printerHost').value = x.ip; C.printerPort = $('printerPort').value = 7125; } toast(r.ok ? 'Printer set' : 'Could not save'); }; return b; }, s => s.state === 2, 'No printers found. Type its IP address below.');
+$('host').oninput = () => $('hostv').textContent = $('host').value;
+$('reboot').onclick = async () => { await send('/api/reboot'); toast('Restarting'); };
+const sure = on => { $('sure').hidden = !on; $('defaults').hidden = on; };
+$('defaults').onclick = () => sure(true); $('sureno').onclick = () => sure(false);
+$('sureyes').onclick = async () => { clearTimeout(liveT); clearTimeout(saveT); pend = {}; const ok = (await send('/api/defaults')).ok; toast(ok ? 'Back to defaults' : 'Could not reset'); if (ok) await load(); sure(false); };
+$('fw').onclick = () => $('fwfile').click();
+$('fwfile').onchange = () => {
+  const f = $('fwfile').files[0]; if (!f) return; $('fwfile').value = '';
+  const say = t => { $('fws').hidden = false; $('fws').textContent = t; }, x = new XMLHttpRequest(), d = new FormData(); d.append('fw', f);
+  $('fwm').hidden = false; $('fw').disabled = true; say('Sending ' + f.name + '. Keep it plugged in.');
+  x.upload.onprogress = e => $('fwm').firstElementChild.style.width = e.loaded / e.total * 100 + '%';
+  x.onload = () => { $('fw').disabled = false; if (x.status !== 200) return say('Not installed: ' + x.responseText); say('Installed. This page reloads in 15 seconds.'); setTimeout(() => location.reload(), 15000); };
+  x.onerror = () => { $('fw').disabled = false; say('The connection dropped. If the page still works, nothing changed: try again.'); }; x.open('POST', '/ota'); x.send(d);
+};
+
+/* ---------- music ---------- */
+let ctx, an, gain, bins, last = 0, flying = false, sent = 0, wasTri = false;
+const pk = [1, 1, 1], lw = [0, 0, 0], lv = [0, 0, 0], R = [[40, 250], [250, 2500], [2500, 10000]];
+const song = f => { if (!f) return; $('audio').src = URL.createObjectURL(f); $('songname').textContent = f.name; };
+$('pick').onclick = () => $('song').click(); $('song').onchange = () => song($('song').files[0]);
+document.body.ondragover = e => e.preventDefault(); document.body.ondrop = e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f && f.type.startsWith('audio')) { song(f); location.hash = 'music'; } };
+const volume = () => { $('volv').textContent = $('vol').value + '%'; if (gain) gain.gain.value = $('vol').value / 100; }; $('vol').oninput = volume;
+$('sens').oninput = () => $('sensv').textContent = $('sens').value + '%';
+['mc1', 'mc2'].forEach(k => $(k).oninput = () => sent = 0);
+$('audio').onplay = () => {
+  if (!ctx) { ctx = new (window.AudioContext || window.webkitAudioContext)(); an = ctx.createAnalyser(); an.fftSize = 2048; an.smoothingTimeConstant = .45; const src = ctx.createMediaElementSource($('audio')); gain = ctx.createGain(); src.connect(an); src.connect(gain); gain.connect(ctx.destination); bins = new Uint8Array(an.frequencyBinCount); volume(); }
+  ctx.resume(); sent = 0;
+};
+function look() {
+  if ($('tri').checked) { if (!wasTri) { wasTri = true; C.tripleLooks = C.tripleLooks.map((l, k) => Object.assign({}, l, { band: k + 1 })); C.manual = C.triple = true; mode = 'three'; push({ manual: true, triple: true, tripleLooks: C.tripleLooks }); cards(); } return; }
+  wasTri = false; const i = EF.findIndex(e => e.name === 'Live band'); if (i > 0) send('/api/preview', { effect: i, c1: $('mc1').value.slice(1), c2: $('mc2').value.slice(1), speed: 50, bright: 100 }).catch(() => {});
+}
+function listen() {
+  const a = $('audio');
+  if (!ctx || a.paused || a.ended) { for (let k = 0; k < 3; k++) if (lv[k] > .001) $('m' + k).style.width = (lv[k] *= .8) * 100 + '%'; return; }
+  an.getByteFrequencyData(bins); const hz = ctx.sampleRate / an.fftSize, s = $('sens').value / 100;
+  for (let k = 0; k < 3; k++) {
+    const lo = Math.max(1, Math.round(R[k][0] / hz)), hi = Math.min(bins.length - 1, Math.round(R[k][1] / hz)); let t = 0; for (let i = lo; i <= hi; i++) t += bins[i];
+    const v = t / (hi - lo + 1); pk[k] = Math.max(v, pk[k] * .997); lw[k] = v < lw[k] ? v : lw[k] + (v - lw[k]) * .002;
+    lv[k] = Math.min(1, Math.pow(Math.max(0, (v - lw[k]) / (pk[k] - lw[k] + 10)), 1.3) * s); $('m' + k).style.width = lv[k] * 100 + '%';
+  }
+  const t = performance.now(); if (t - sent > 4000 || !sent) { sent = t; look(); }
+  if (t - last > 33 && !flying) { last = t; flying = true; send('/api/bands', lv.map(x => Math.round(x * 255)).join(',')).catch(() => {}).finally(() => flying = false); }
+}
+
+/* ---------- start ---------- */
+async function load() {
+  C = await get('/api/config'); mode = C.manual ? (C.triple ? 'three' : 'one') : 'follow'; FX.n = C.leds; fields(); cards();
+  gallery($('gallery'), C.manual && !C.triple ? C.manualLook.effect : -1, l => { C.on = true; $('on').checked = true; C.manual = true; C.triple = false; C.manualLook = Object.assign({}, C.manualLook, l); mode = 'one'; push({ on: true, manual: true, triple: false, manualLook: C.manualLook }); cards(); title(); });
+}
+(async function start() {
+  view();
+  try {
+    const m = await get('/api/meta'); ST = m.states; EF = m.effects.map(e => ({ name: e[0], group: e[1], c1: e[2], c2: e[3], colours: e[4], flashy: e[5], on: e[6] }));
+    await load();
+  } catch (e) { $('sub').textContent = 'The bar is not answering'; return setTimeout(start, 2000); }
+  status(); setInterval(frame, 70); setInterval(listen, 33);
+  try { FX.start(await (await fetch('/fx.wasm?v=' + EF.length)).arrayBuffer()); } catch (e) {}
+})();

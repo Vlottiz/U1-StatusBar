@@ -1,0 +1,36 @@
+// Stand-in for the bar, so the page can be tried without one: open build/demo.html
+{
+  const wasm = Uint8Array.from(atob('{{WASM}}'), c => c.charCodeAt(0)), meta = {{META}};
+  const L = (n, c1, c2, speed, bright) => { const i = meta.effects.findIndex(e => e[0] === n), e = meta.effects[i]; return { effect: i, c1: c1 || e[2], c2: c2 || e[3], speed: speed || 50, bright: bright || 100, react: false, band: 0 }; };
+  const cfg = { on: true, master: 70, reverse: true, leds: 27, lit: 0, order: 0, power: 550, manual: false, hold: 120, offMin: 0, mic: 50, triple: false, ssid: 'Home', host: 'pulsar', printerHost: '192.168.1.50', printerPort: 7125, hasPass: true,
+    manualLook: L('Orbit'), tripleLooks: [L('Campfire'), L('Aurora'), L('Comet')],
+    states: [L('Twinkling stars', 0, 0, 30, 50), L('Orbit', 0, 0, 30, 70), L('Heat-up'), L('Layer by layer'), L('Breathing', 'FF8000'), L('Hyperspace jump'), L('Red alert')] };
+  let demo = 0, demoT = 0, preview = null, prevT = 0, t0 = performance.now(), last = 0;
+  const eng = { ok: 0 }, S = {};
+  WebAssembly.instantiate(wasm).then(({ instance }) => { eng.w = instance.exports; eng.w._initialize(); eng.ok = 1; });
+  const draw = (slot, l, n, now, dt, live, u) => { eng.w.inputs(live, u, u, .4, .4, .4, .4); eng.w.set(slot, l.effect, parseInt(l.c1, 16), parseInt(l.c2, 16), l.speed, now); eng.w.draw(slot, n, now, dt); return [...new Uint8Array(eng.w.memory.buffer, eng.w.pixels(), n * 3)].map(v => v * l.bright / 100); };
+  const frame = () => {
+    if (!eng.ok) return '';
+    const now = Math.round(performance.now()) + 1000, dt = Math.min(.1, (now - last) / 1000); last = now; const u = S.progress || 0, n = cfg.leds; let px;
+    if (demo) { if (now - demoT > 4000) { demoT = now; do demo = (demo + 1) % meta.effects.length; while (demo < 2); } const e = meta.effects[demo]; px = draw(0, { effect: demo, c1: e[2], c2: e[3], speed: 50, bright: 100 }, n, now, dt, 0, .4); }
+    else if (preview && now < prevT) px = draw(0, preview, n, now, dt, 0, .4);
+    else if (cfg.manual && cfg.triple) { const z = n / 3 | 0; px = [].concat(...[z, z, n - 2 * z].map((m, k) => draw(k + 1, cfg.tripleLooks[k], m, now, dt, 0, u))); }
+    else px = draw(0, cfg.manual ? cfg.manualLook : cfg.states[3], n, now, dt, 2, u);
+    return px.map(v => Math.round(255 * Math.pow(v / 255 * (cfg.on ? cfg.master / 100 : 0), 1.8)).toString(16).padStart(2, '0')).join('');
+  };
+  const real = window.fetch;
+  window.fetch = async (url, o = {}) => {
+    const p = String(url).split('?')[0], J = x => new Response(JSON.stringify(x)), body = o.body && o.body[0] === '{' ? JSON.parse(o.body) : {}, isPost = o.method === 'POST';
+    if (p === '/fx.wasm') return new Response(wasm);
+    if (!p.startsWith('/api/')) return real(url, o);
+    if (p === '/api/meta') return J(meta);
+    if (p === '/api/config') { if (isPost) { if (body.manual !== undefined || body.states || body.manualLook) demo = 0; if (body.manual !== undefined) preview = null; delete body.live; delete body.save; Object.assign(cfg, structuredClone(body)); return new Response('ok'); } return J(cfg); }
+    if (p === '/api/preview') { demo = 0; preview = Object.assign({ speed: 50, bright: 100 }, body); prevT = performance.now() + 13000; return new Response('ok'); }
+    if (p === '/api/demo') { demo = body.on ? 1 : 0; demoT = 0; return new Response('ok'); }
+    if (p === '/api/frame') return new Response(frame());
+    if (p === '/api/status') { S.progress = (.42 + (performance.now() - t0) / 240000) % 1; return J({ state: 'Printing', shown: 'Printing', link: true, progress: S.progress, heat: 1, demo: demo ? meta.effects[demo][0] : '', ap: false, printer: true, fw: 'preview' }); }
+    if (p === '/api/scan') return isPost ? new Response('ok') : J({ state: 2, list: [{ ip: '192.168.1.50', name: 'Snapmaker U1' }] });
+    if (p === '/api/wifi') return isPost ? new Response('ok') : J({ busy: false, list: [{ ssid: 'Home', rssi: -52 }, { ssid: 'Garage', rssi: -71 }] });
+    return new Response('ok');
+  };
+}
