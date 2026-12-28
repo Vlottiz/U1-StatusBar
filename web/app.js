@@ -197,7 +197,7 @@ function zoneRule(zone, year) {
   return a && b ? 'STD' + txt(-std) + 'DST' + txt(-dst) + ',' + a + ',' + b : 'STD' + txt(-off(Date.now()));
 }
 async function clock() { try { const d = new Date(), tz = zoneRule(Intl.DateTimeFormat().resolvedOptions().timeZone, d.getFullYear()); if ((await send('/api/time', { t: Math.round(d / 1000), tz })).ok) C.tz = tz; } catch (e) {} }
-$('v-setup').addEventListener('input', e => { if (e.target.type === 'file' || e.target.closest('#nightcard')) return; $('savebar').hidden = false; $('micv').textContent = $('mic').value + '%'; });
+$('v-setup').addEventListener('input', e => { if (e.target.type === 'file' || e.target.closest('#nightcard') || e.target.closest('#bakcard')) return; $('savebar').hidden = false; $('micv').textContent = $('mic').value + '%'; });
 $('save').onclick = async () => {
   const b = { lit: +$('litn').value, reverse: $('reverse').value === '1', save: 1 };
   NUM.forEach(k => b[k] = +$(k).value); TXT.forEach(k => b[k] = k === 'ssid' ? $(k).value : $(k).value.trim()); if ($('pass').value) b.pass = $('pass').value; else if (b.ssid !== C.ssid) b.pass = '';
@@ -221,6 +221,35 @@ $('reboot').onclick = async () => { await send('/api/reboot'); toast('Restarting
 const sure = on => { $('sure').hidden = !on; $('defaults').hidden = on; };
 $('defaults').onclick = () => sure(true); $('sureno').onclick = () => sure(false);
 $('sureyes').onclick = async () => { clearTimeout(liveT); clearTimeout(saveT); pend = {}; const ok = (await send('/api/defaults')).ok; toast(ok ? 'Back to defaults' : 'Could not reset'); if (ok) await load(); sure(false); };
+/* ---------- backup ---------- */
+// Everything the bar tells about its settings, except what belongs to this one bar and network. Wi-Fi must never change by loading a file.
+const KEEP = ['ssid', 'pass', 'hasPass', 'host', 'printerName', 'tz'];
+let bakup;
+$('bak').onclick = async () => {
+  try {
+    const c = await get('/api/config'), d = new Date(), day = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    KEEP.forEach(k => delete c[k]); delete c.night.on;
+    const a = el('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'Pulsar', kind: 'backup', fw: S.fw, saved: d.toISOString(), settings: c }, null, 1)], { type: 'application/json' }));
+    a.download = 'pulsar-backup-' + day + '.json'; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); toast('Backup saved');
+  } catch (e) { toast('The bar is not answering'); }
+};
+const bakAsk = on => { $('baksure').hidden = !on; $('bakrow').hidden = on; };
+$('unbak').onclick = () => $('bakfile').click(); $('bakno').onclick = () => bakAsk(false);
+$('bakfile').onchange = async () => {
+  const f = $('bakfile').files[0]; if (!f) return; $('bakfile').value = '';
+  try {
+    const j = f.size < 65536 ? JSON.parse(await f.text()) : 0, s = j && j.app === 'Pulsar' && j.kind === 'backup' && j.settings;
+    if (!s || !Array.isArray(s.states) || !s.states.length) throw 0;
+    bakup = {}; Object.keys(s).forEach(k => { if (k in C && !KEEP.includes(k) && s[k] !== null) bakup[k] = s[k]; }); if (bakup.night) delete bakup.night.on;
+    if (C.printerHost) { delete bakup.printerHost; delete bakup.printerPort; }      // the address in an old file may be out of date
+    const d = new Date(j.saved); $('bakq').textContent = 'Load the backup' + (isNaN(d) ? '' : ' from ' + d.toLocaleDateString([], { day: 'numeric', month: 'long', year: 'numeric' })) + '? It replaces your current settings. Wi-Fi' + (C.printerHost ? ' and printer stay.' : ' stays.'); bakAsk(true);
+  } catch (e) { toast('That is not a Pulsar backup'); }
+};
+$('bakyes').onclick = async () => {
+  clearTimeout(liveT); clearTimeout(saveT); pend = {};
+  let ok = false; try { ok = (await post(bakup)).ok; if (ok) await load(); } catch (e) {}
+  toast(ok ? 'Backup loaded' : 'Could not load it'); bakAsk(false);
+};
 $('fw').onclick = () => $('fwfile').click();
 $('fwfile').onchange = () => {
   const f = $('fwfile').files[0]; if (!f) return; $('fwfile').value = '';

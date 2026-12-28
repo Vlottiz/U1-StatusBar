@@ -64,6 +64,9 @@
       <label>At night<select id="nmode"><option value="0">Keep the lights, dimmed</option><option value="1">One calm night light</option><option value="2">Lights off</option></select></label>
       <div class="two"><label id="nbl">Night brightness <b id="nbv"></b><input type="range" id="nbright" min="1" max="60"></label><label id="ngl">Night light colour<input type="color" id="nglow"></label></div>
       <label class="sw" id="nal">Still show errors, pauses and empty spools<input type="checkbox" id="nalert"><i></i></label></div>
+    <div class="card" id="bakcard"><h2>Backup</h2><p class="small muted">Keeps all your lights, colours, night times and bar settings in one file. Your Wi-Fi name and password are not in it.</p>
+      <div class="row" id="bakrow"><button id="bak">Save backup</button><button id="unbak">Load backup</button></div><input type="file" id="bakfile" accept=".json,application/json" hidden>
+      <div id="baksure" hidden><p style="margin-bottom:10px" id="bakq"></p><div class="row"><button id="bakno">Cancel</button><button class="primary" id="bakyes">Load it</button></div></div></div>
     <div class="card"><h2>From your G-code</h2><p class="small muted">Put this line anywhere in a print, for example in the slicer's layer-change G-code. Any effect name works.</p><code>M117 light Fireworks</code><p class="small muted">And this one to go back to normal:</p><code>M117 light auto</code></div>
     <div class="card"><h2>The bar</h2>
       <label>Direction<select id="reverse"><option value="1">Normal</option><option value="0">Flipped</option></select></label><p class="small muted">Flip it if the progress bar fills from right to left.</p>
