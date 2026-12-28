@@ -1,0 +1,7 @@
+.pio/
+*.log
+stock-backup/
+recovered/
+build/
+lib/
+__pycache__/

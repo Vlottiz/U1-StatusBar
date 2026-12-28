@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pulsar</title>
+<link rel="icon" href="/icon.svg"><link rel="apple-touch-icon" href="/icon.svg"><link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#05060f"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Pulsar">
+<style>/*{{style.css}}*/</style></head><body>
+<div class="sky"></div>
+<div class="top"><div class="brand"><img src="/icon.svg" alt="">Pulsar</div>
+  <nav id="nav"><button data-v="lights">Lights</button><button data-v="effects">Effects</button><button data-v="music">Music</button><button data-v="setup">Setup</button></nav>
+  <span id="dot" title="Connecting"></span></div>
+<main>
+  <div class="card note" id="apnote" hidden><div><h3>Not on your Wi-Fi yet</h3><p class="small muted">The bar is running its own network. Join it to your home Wi-Fi so it can see the printer.</p></div><button class="primary" id="gowifi">Set up Wi-Fi</button></div>
+
+  <section class="card hero" id="hero">
+    <div class="row"><div><h1 id="title">Connecting</h1><p class="muted" id="sub">&nbsp;</p></div>
+      <label class="sw push" title="Light on or off"><input type="checkbox" id="on" aria-label="Light on"><i></i></label></div>
+    <div class="lamp"><canvas class="halo" id="halo" width="27" height="1"></canvas><canvas class="lit" id="lit" width="27" height="1"></canvas></div>
+    <div class="bright"><span>Brightness</span><input type="range" id="master" min="1" max="100" aria-label="Brightness"><b id="masterv"></b></div>
+  </section>
+
+  <section class="view" id="v-lights">
+    <div class="row" style="margin-bottom:18px"><div class="seg" id="mode"><button data-m="follow">Follow printer</button><button data-m="one">One effect</button><button data-m="three">Split in three</button></div>
+      <button class="push" id="rand" hidden>Surprise me</button></div>
+    <div class="grid" id="cards"></div>
+  </section>
+
+  <section class="view" id="v-effects">
+    <div class="head"><div><h2>Effects</h2><p>Tap one to put it on the bar.</p></div><button id="follow">Follow printer</button><button id="demo">Play them all</button></div>
+    <div id="gallery"></div>
+  </section>
+
+  <section class="view" id="v-music">
+    <div class="head"><div><h2>Music</h2><p>Your browser plays the song and sends the bar only three loudness numbers. Keep this tab in front.</p></div></div>
+    <div class="setup">
+      <div class="card"><button class="primary" id="pick">Choose a song</button><input type="file" id="song" accept="audio/*" hidden><p class="small muted" id="songname">Or drop an audio file anywhere on this page.</p>
+        <audio id="audio" controls style="width:100%"></audio>
+        <label>Volume <b id="volv"></b><input type="range" id="vol" min="0" max="100" value="80"></label></div>
+      <div class="card">
+        <div><p class="small muted">Drums and bass</p><div class="meter"><i id="m0"></i></div></div>
+        <div><p class="small muted">Guitar, keys, vocals</p><div class="meter"><i id="m1"></i></div></div>
+        <div><p class="small muted">Cymbals</p><div class="meter"><i id="m2"></i></div></div>
+        <label>Reaction strength <b id="sensv"></b><input type="range" id="sens" min="30" max="200" value="100"></label>
+        <div class="two"><label>Bass colour<input type="color" id="mc1" value="#ff3000"></label><label>Treble colour<input type="color" id="mc2" value="#00a0ff"></label></div>
+        <label class="sw">Use my three split effects<input type="checkbox" id="tri"><i></i></label></div>
+    </div>
+  </section>
+
+  <section class="view" id="v-setup"><div class="setup">
+    <div class="card" id="wifi"><h2>Wi-Fi</h2><button id="wscan">Find networks</button><div class="list" id="wlist"></div>
+      <label>Network<input id="ssid" autocomplete="off"></label><label>Password<input type="password" id="pass" placeholder="Leave empty to keep" autocomplete="off"></label>
+      <label>Device name<input id="host" autocomplete="off"></label><p class="small muted">You can open this page at http://<span id="hostv"></span>.local</p></div>
+    <div class="card"><h2>Printer</h2><button id="pscan">Find printers</button><div class="list" id="plist"></div>
+      <div class="two"><label>Printer IP<input id="printerHost" placeholder="192.168.x.x" inputmode="decimal"></label><label>Port<input type="number" id="printerPort"></label></div>
+      <div class="two"><label>Show "Complete" for (sec)<input type="number" id="hold" min="0" max="3600"></label><label>Light off after print (min)<input type="number" id="offMin" min="0" max="1440"></label></div>
+      <p class="small muted">0 minutes means the light stays on.</p></div>
+    <div class="card"><h2>The bar</h2>
+      <label>Direction<select id="reverse"><option value="1">Normal</option><option value="0">Flipped</option></select></label><p class="small muted">Flip it if the progress bar fills from right to left.</p>
+      <div class="two"><label>LED count<input type="number" id="leds" min="1" max="60"></label><label>Only light the first (0 = all)<input type="number" id="litn" min="0" max="60"></label></div>
+      <div class="two"><label>Colour order<select id="order"><option value="0">GRB</option><option value="1">RGB</option><option value="2">BRG</option><option value="3">RBG</option><option value="4">GBR</option><option value="5">BGR</option></select></label><label>Power limit (mA)<input type="number" id="power" min="100" max="2000"></label></div>
+      <label>Microphone sensitivity <b id="micv"></b><input type="range" id="mic" min="1" max="100"></label></div>
+    <div class="card"><h2>Firmware</h2><p class="small muted">Version <span id="ver"></span>. Settings are kept when you update.</p>
+      <button id="fw">Choose a .bin file</button><input type="file" id="fwfile" accept=".bin" hidden><div class="meter" id="fwm" hidden><i></i></div><p class="small" id="fws" hidden></p>
+      <div class="row"><button id="reboot">Restart</button><button class="danger" id="defaults">Back to defaults</button></div>
+      <div id="sure" hidden><p style="margin-bottom:10px">Reset every light setting? Wi-Fi and printer stay.</p><div class="row"><button id="sureno">Cancel</button><button class="danger" id="sureyes">Reset lights</button></div></div></div>
+  </div><div id="savebar" hidden><button class="primary" id="save">Save changes</button></div></section>
+</main>
+<div class="sheet" id="sheet" hidden><div role="dialog" aria-modal="true" aria-labelledby="stitle"><header><div class="row"><h2 id="stitle"></h2><button class="primary push" id="sdone">Done</button></div><canvas class="mini" id="sprev"></canvas></header><div class="tune" id="stune"></div><div id="sgal"></div></div></div>
+<div id="toast" role="status" hidden></div>
+<script>/*{{fx.js}}*/</script>
+<script>/*{{app.js}}*/</script>
+</body></html>
