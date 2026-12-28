@@ -2,7 +2,7 @@
 #include "../src/effects.cpp"
 uint32_t g_now = 0;
 Config cfg;
-static Layer slots[160];
+static Layer slots[256];
 static uint8_t px[MAX_LEDS * 3];
 static FxInputs in;
 #define EXPORT(n) extern "C" __attribute__((export_name(#n)))

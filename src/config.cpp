@@ -10,7 +10,9 @@ Config cfg;
 static_assert(sizeof FX_LIST / sizeof FX_LIST[0] == FX_COUNT, "fx_list.h and EffectId must have the same length");
 
 static const char *STATE_NAMES[ST_COUNT] = {
-  "Offline", "Idle", "Heating", "Printing", "Paused", "Complete", "Error"
+  "Offline", "Idle", "Heating", "Printing", "Paused", "Complete", "Error",
+  "Homing", "Bed leveling", "Nozzle cleaning", "Loading filament", "Unloading filament", "Calibrating", "Tool change",
+  "First layer", "Almost done", "Out of filament", "Cancelled", "Cooling down"
 };
 
 bool isPrivateIp(const String &s) {
@@ -38,6 +40,18 @@ void configDefaults() {
   cfg.states[ST_PAUSED]   = L(FX_BREATHE,  0xFF8000, 0x000000, 50, 100);
   cfg.states[ST_COMPLETE] = L(FX_HYPER,    0xFFFFFF, 0x2060FF, 50, 100);
   cfg.states[ST_ERROR]    = L(FX_REDALERT, 0xFF0000, 0xFFFFFF, 60, 100);
+  cfg.states[ST_HOMING]   = L(FX_HOMING,   0xFFFFFF, 0x40A0FF, 50, 100);
+  cfg.states[ST_LEVEL]    = L(FX_PROBE,    0x40E0C0, 0xFFFFFF, 50, 100);
+  cfg.states[ST_CLEAN]    = L(FX_WIPE,     0x60D0FF, 0xFF7020, 50, 100);
+  cfg.states[ST_LOAD]     = L(FX_FEED,     0x50E080, 0x002010, 50, 100);
+  cfg.states[ST_UNLOAD]   = L(FX_PULL,     0xFFA030, 0x201000, 50, 100);
+  cfg.states[ST_CALIB]    = L(FX_SONAR,    0xB090FF, 0x080014, 50, 100);
+  cfg.states[ST_TOOL]     = L(FX_SWAP,     0x40A0FF, 0xFFA060, 50, 100);
+  cfg.states[ST_FIRST]    = L(FX_LAYERS,   0x8090FF, 0xFFD060, 35, 100);
+  cfg.states[ST_LAST]     = L(FX_PROGRESS, 0x60FF90, 0x004020, 70, 100);
+  cfg.states[ST_RUNOUT]   = L(FX_FLASH,    0xFF6000, 0x100400, 25, 100);
+  cfg.states[ST_CANCEL]   = L(FX_BREATHE,  0xFF2040, 0x000000, 40, 80);
+  cfg.states[ST_COOL]     = L(FX_HEATUP,   0x2040FF, 0xFF3010, 25, 60);
   cfg.manualLook          = L(FX_ORBIT,    0xFFB060, 0x5AA0FF, 40, 100);
   cfg.tripleLooks[0]      = L(FX_AMBULANCE, 0xFF0000, 0xFFFFFF, 50, 100);
   cfg.tripleLooks[1]      = L(FX_AURORA,   0x00FF80, 0xA040FF, 50, 100);
@@ -86,6 +100,7 @@ static void toDoc(JsonDocument &d, bool store) {
   d["on"] = cfg.on; d["master"] = cfg.master; d["reverse"] = cfg.reverse; d["leds"] = cfg.leds; d["lit"] = cfg.lit;
   d["order"] = cfg.order; d["power"] = cfg.powerLimitMa; d["manual"] = cfg.manual;
   d["hold"] = cfg.completeHoldS; d["offMin"] = cfg.offAfterMin; d["mic"] = cfg.micGain;
+  d["steps"] = cfg.steps; d["printerName"] = cfg.printerName;
   lookTo(d["manualLook"].to<JsonVariant>(), cfg.manualLook, store);
   d["triple"] = cfg.triple;
   JsonArray ta = d["tripleLooks"].to<JsonArray>();
@@ -122,6 +137,7 @@ static void fromDoc(const JsonDocument &d) {
   if (d["hold"].is<int>()) cfg.completeHoldS = constrain((int)d["hold"], 0, 3600);
   if (d["offMin"].is<int>()) cfg.offAfterMin = constrain((int)d["offMin"], 0, 1440);
   if (d["mic"].is<int>()) cfg.micGain = constrain((int)d["mic"], 1, 100);
+  if (d["steps"].is<uint32_t>()) cfg.steps = d["steps"];
   lookFrom(d["manualLook"], cfg.manualLook);
   if (d["triple"].is<bool>()) cfg.triple = d["triple"];
   JsonArrayConst ta = d["tripleLooks"];
@@ -135,6 +151,7 @@ static void fromDoc(const JsonDocument &d) {
     String h = (const char *)d["printerHost"];
     if (h.length() == 0 || isPrivateIp(h)) cfg.printerHost = h;   // public addresses are ignored
   }
+  if (d["printerName"].is<const char *>()) cfg.printerName = (const char *)d["printerName"];
   if (d["printerPort"].is<int>()) cfg.printerPort = constrain((int)d["printerPort"], 1, 65535);
 }
 
@@ -204,7 +221,7 @@ bool configReset() {
   Config old = cfg;
   configDefaults();
   cfg.ssid = old.ssid; cfg.pass = old.pass; cfg.host = old.host;
-  cfg.printerHost = old.printerHost; cfg.printerPort = old.printerPort;
+  cfg.printerHost = old.printerHost; cfg.printerPort = old.printerPort; cfg.printerName = old.printerName;
   if (configSave()) return true;
   cfg = old;
   return false;

@@ -9,6 +9,7 @@
 #include <ArduinoJson.h>
 #include "config.h"
 #include "effects.h"
+#include "steps.h"
 #include <DNSServer.h>
 #include "fx_list.h"
 #include "web_assets.h"
@@ -34,6 +35,9 @@ static uint32_t demoAt = 0, demoMs = 2000;
 static float micBand[3] = {0, 0, 0};    // drums / instruments / cymbals from the microphone (loudness only)
 static float feedBand[3] = {0, 0, 0};   // the same three numbers, sent by the music page
 static uint32_t feedAt = 0;
+static volatile int8_t stepNow = -1;    // what the printer is doing right now on top of its state (ST_HOMING and up), -1 = nothing special
+static char orderFx[32] = "";           // effect asked for from G-code: M117 light <effect>
+static SemaphoreHandle_t cfgMx;         // the printer task reads the address while the page or the search may change it
 
 // ---------------- Microphone (ES8311 over I2C + I2S) ----------------
 static bool es8311Write(uint8_t reg, uint8_t val) {
@@ -151,14 +155,16 @@ static void pollPrinter() {
   static uint32_t last = 0;
   if (millis() - last < 1000) return;
   last = millis();
+  xSemaphoreTake(cfgMx, portMAX_DELAY);
   String host = cfg.printerHost;
+  xSemaphoreGive(cfgMx);
   if (WiFi.status() != WL_CONNECTED || host.length() == 0 || !isPrivateIp(host)) { printerLink = false; return; }
 
   HTTPClient http;
   http.setConnectTimeout(800);
   http.setTimeout(1200);
   String url = "http://" + host + ":" + String(cfg.printerPort) +
-    "/printer/objects/query?print_stats&virtual_sdcard&heater_bed&extruder&extruder1&extruder2&extruder3&webhooks";
+    "/printer/objects/query?print_stats&virtual_sdcard&heater_bed&extruder&extruder1&extruder2&extruder3&webhooks&machine_state_manager&toolhead=extruder&display_status";
   if (!http.begin(url)) { printerLink = false; return; }
   int code = http.GET();
   if (code != 200) { http.end(); printerLink = false; return; }
@@ -197,6 +203,15 @@ static void pollPrinter() {
   else if (!strcmp(ps, "complete")) ns = ST_COMPLETE;
   else ns = fxin.heating ? ST_HEATING : ST_IDLE;
 
+  bool printing = !strcmp(ps, "printing"), paused = !strcmp(ps, "paused");
+  static StepTracker steps;
+  stepNow = steps.update(s, ns, fxin.progress, cnt > 0, millis());
+  if (stepNow == ST_COOL) fxin.heat = steps.hot;
+
+  // M117 light <effect> anywhere in the G-code, M117 light auto to go back. Only while a print is on.
+  const char *msg = s["display_status"]["message"] | "";
+  if ((printing || paused) && !strncasecmp(msg, "light ", 6) && strcasecmp(msg + 6, "auto")) strlcpy(orderFx, msg + 6, sizeof orderFx); else orderFx[0] = 0;
+
   if (ns != pstate) {
     if (ns == ST_COMPLETE) completeAt = millis();
     pstate = ns;
@@ -204,7 +219,7 @@ static void pollPrinter() {
 }
 
 // ---------------- Printer scan (Moonraker on port 7125 across the local /24) ----------------
-struct FoundPrinter { String ip, name; };
+struct FoundPrinter { String ip, name; bool sure; };   // sure = it answered as a Klipper printer
 static FoundPrinter found[8];
 static volatile int foundN = 0, scanState = 0, scanDone = 0, workersLeft = 0;   // scanState: 0 idle, 1 scanning, 2 done
 static SemaphoreHandle_t scanMx;
@@ -218,16 +233,16 @@ static void scanWorker(void *arg) {
       WiFiClient c;
       if (c.connect(ip, 7125, 150)) {
         c.stop();
-        String name = "Printer";
+        String name = "Printer"; bool sure = false;
         HTTPClient http;
         http.setConnectTimeout(800); http.setTimeout(1500);
         if (http.begin("http://" + ip.toString() + ":7125/printer/info") && http.GET() == 200) {
           JsonDocument d;
-          if (!deserializeJson(d, http.getString())) { const char *hn = d["result"]["hostname"] | ""; if (hn[0]) name = hn; }
+          if (!deserializeJson(d, http.getString())) { const char *hn = d["result"]["hostname"] | ""; if (hn[0]) { name = hn; sure = true; } }
         }
         http.end();
         xSemaphoreTake(scanMx, portMAX_DELAY);
-        if (foundN < 8) { found[foundN].ip = ip.toString(); found[foundN].name = name; foundN++; }
+        if (foundN < 8) { found[foundN].ip = ip.toString(); found[foundN].name = name; found[foundN].sure = sure; foundN++; }
         xSemaphoreGive(scanMx);
       }
     }
@@ -246,6 +261,56 @@ static void startScan() {
   foundN = 0; scanDone = 0; workersLeft = 4; scanState = 1;
   scanBase = WiFi.localIP();
   for (int w = 0; w < 4; w++) xTaskCreate(scanWorker, "scan", 6144, (void *)(intptr_t)w, 1, nullptr);
+}
+
+// ---------------- Finding the printer by itself ----------------
+// No printer set: search, and take it if there is exactly one. Printer lost for 45 seconds: its address may have changed
+// after a power cut, so search for the one with the same name. Never switches to a different printer by itself.
+static void autoPrinter() {
+  static uint32_t lostAt = 0, lastTry = 0; static bool mine = false;
+  static char learnt[24] = "";   // address whose name we already know
+  static uint32_t askedAt = 0;
+  if (apMode || WiFi.status() != WL_CONNECTED) { lostAt = 0; lastTry = 0; return; }
+  uint32_t now = millis();
+  if (mine && scanState == 2) {
+    mine = false;
+    int hit = -1, hits = 0;
+    xSemaphoreTake(scanMx, portMAX_DELAY);
+    for (int i = 0; i < foundN; i++)
+      if (found[i].sure && (cfg.printerHost.length() == 0 || (cfg.printerName.length() && found[i].name == cfg.printerName))) { hit = i; hits++; }
+    String ip = hits == 1 ? found[hit].ip : String(), nm = hits == 1 ? found[hit].name : String();
+    xSemaphoreGive(scanMx);
+    if (hits == 1 && !printerLink && ip != cfg.printerHost) {
+      xSemaphoreTake(cfgMx, portMAX_DELAY);
+      cfg.printerHost = ip; cfg.printerName = nm; cfg.printerPort = 7125;
+      xSemaphoreGive(cfgMx);
+      strlcpy(learnt, ip.c_str(), sizeof learnt);
+      configSave();
+    }
+  }
+  if (printerLink) {
+    lostAt = 0;
+    if (cfg.printerHost != learnt && (!askedAt || now - askedAt > 60000)) {     // connected to an address for the first time: remember what the printer calls itself
+      askedAt = now;
+      HTTPClient http; http.setConnectTimeout(500); http.setTimeout(800);
+      if (http.begin("http://" + cfg.printerHost + ":" + String(cfg.printerPort) + "/printer/info") && http.GET() == 200) {
+        JsonDocument d;
+        if (!deserializeJson(d, http.getString())) {
+          const char *hn = d["result"]["hostname"] | "";
+          if (hn[0]) strlcpy(learnt, cfg.printerHost.c_str(), sizeof learnt);
+          if (hn[0] && cfg.printerName != hn) { cfg.printerName = hn; configSave(); }
+        }
+      }
+      http.end();
+    }
+    return;
+  }
+  if (!lostAt) { lostAt = now; return; }
+  bool none = cfg.printerHost.length() == 0;
+  if (!none && !cfg.printerName.length()) return;          // never connected to it, so nothing to recognise it by
+  if (scanState == 1 || now - lostAt < (none ? 4000UL : 45000UL)) return;
+  if (lastTry && now - lastTry < 180000UL) return;          // a printer that is simply off: look every 3 minutes
+  lastTry = now; mine = true; startScan();
 }
 
 // ---------------- Web ----------------
@@ -311,8 +376,13 @@ static void setupWeb() {
         if (h.length() && !isPrivateIp(h)) { server.send(400, "text/plain", "local network addresses only"); return; }
       }
     }
+    String oldPrinter = cfg.printerHost;
     String oldHost = cfg.host, oldSsid = cfg.ssid, oldPass = cfg.pass;
-    if (!configFromJson(b)) { server.send(400, "text/plain", "bad json"); return; }
+    xSemaphoreTake(cfgMx, portMAX_DELAY);
+    bool parsed = configFromJson(b);
+    if (parsed && cfg.printerHost != oldPrinter) cfg.printerName = "";    // a different printer: learn its name again
+    xSemaphoreGive(cfgMx);
+    if (!parsed) { server.send(400, "text/plain", "bad json"); return; }
     JsonDocument d; deserializeJson(d, b);
     // the pages send 1, not true: "| false" would read that as false
     bool saved = true;
@@ -362,9 +432,9 @@ static void setupWeb() {
   });
   server.on("/api/status", HTTP_GET, [] {
     JsonDocument d;
-    d["state"] = stateName(pstate); d["shown"] = stateName(shownState); d["link"] = printerLink; d["progress"] = fxin.progress;
+    d["state"] = stateName(shownState == ST_OFFLINE ? ST_OFFLINE : pstate); d["shown"] = stateName(shownState); d["link"] = printerLink; d["progress"] = fxin.progress;
     d["ip"] = apMode ? WiFi.softAPIP().toString() : WiFi.localIP().toString();
-    d["demo"] = demoOn ? effectName(demoIdx) : ""; d["ap"] = apMode; d["heat"] = fxin.heat; d["mic"] = micOk;
+    d["demo"] = demoOn ? effectName(demoIdx) : ""; d["ap"] = apMode; d["order"] = orderFx; d["heat"] = fxin.heat; d["mic"] = micOk;
     d["printer"] = cfg.printerHost.length() > 0; d["heap"] = ESP.getFreeHeap(); d["fw"] = FW_VERSION;
     String o; serializeJson(d, o); sendJson(o);
   });
@@ -394,6 +464,8 @@ static void setupWeb() {
 }
 
 // ---------------- Wi-Fi ----------------
+static uint32_t wifiTryAt = 0;   // not 0: trying the saved Wi-Fi from the setup network
+
 static void startAp() {
   apMode = true;
   // One radio does both jobs. If the bar keeps looking for a router while it runs its own network, it leaves that network's
@@ -408,6 +480,33 @@ static void startAp() {
   dns.start(53, "*", WiFi.softAPIP());
 }
 
+static void wifiReady() {
+  WiFi.setAutoReconnect(true);
+  MDNS.end(); MDNS.begin(cfg.host.c_str()); MDNS.addService("http", "tcp", 80);
+}
+
+// On the setup network with a saved Wi-Fi (the router starts slower than the bar after a power cut): try it again every
+// 2 minutes, without a restart and only while nobody is using the setup page. The lights keep running.
+static void apLoop() {
+  dns.processNextRequest();
+  if (WiFi.softAPgetStationNum() > 0 && !wifiTryAt) apSince = millis();
+  if (!wifiTryAt) {
+    if (cfg.ssid.length() == 0 || millis() - apSince < 120000UL) return;
+    wifiTryAt = max(1UL, millis());
+    WiFi.mode(WIFI_AP_STA);
+    WiFi.begin(cfg.ssid.c_str(), cfg.pass.c_str());
+  } else if (WiFi.status() == WL_CONNECTED) {
+    wifiTryAt = 0; apMode = false;
+    dns.stop();
+    WiFi.softAPdisconnect(true);
+    wifiReady();
+  } else if (millis() - wifiTryAt > 20000) {
+    wifiTryAt = 0; apSince = millis();
+    WiFi.disconnect();
+    WiFi.mode(WIFI_AP);
+  }
+}
+
 static void wifiBegin() {
   WiFi.mode(WIFI_STA);
   WiFi.setHostname(cfg.host.c_str());
@@ -416,9 +515,9 @@ static void wifiBegin() {
   uint32_t t0 = millis();
   Look wait; wait.effect = FX_MARQUEE; wait.c1 = 0x0040FF; wait.c2 = 0; wait.speed = 50; wait.bright = 60;
   fxSetLook(wait);
-  while (WiFi.status() != WL_CONNECTED && millis() - t0 < 20000) { fxFrame(fxin); delay(16); }
+  while (WiFi.status() != WL_CONNECTED && millis() - t0 < 30000) { fxFrame(fxin); delay(16); }
   if (WiFi.status() != WL_CONNECTED) startAp();
-  else { MDNS.begin(cfg.host.c_str()); MDNS.addService("http", "tcp", 80); }
+  else wifiReady();
 }
 
 // ---------------- Main ----------------
@@ -427,6 +526,7 @@ static void printerTask(void *) {
 }
 
 void setup() {
+  cfgMx = xSemaphoreCreateMutex();
   configLoad();
   fxBegin();
   micBegin();
@@ -437,24 +537,27 @@ void setup() {
 
 void loop() {
   server.handleClient();
-  if (apMode) {
-    dns.processNextRequest();
-    // The router may only have been slow to start (power cut): with a saved network, try again every 10 minutes unless someone is using the setup page.
-    if (WiFi.softAPgetStationNum() > 0) apSince = millis();
-    else if (cfg.ssid.length() && millis() - apSince > 600000UL) ESP.restart();
-  }
+  if (apMode) apLoop();
   if (rebootPending && millis() > rebootAt) ESP.restart();
 
   if (!apMode && WiFi.status() != WL_CONNECTED) {
     static uint32_t lastTry = 0;
     if (millis() - lastTry > 10000) { lastTry = millis(); WiFi.reconnect(); }
   }
+  autoPrinter();
   micUpdate();
+
+  // One missed answer is normal. Ten seconds without any means the printer is off or gone.
+  static uint32_t linkAt = 0; static bool linked = false;
+  if (printerLink) { linkAt = millis(); linked = true; } else if (millis() - linkAt > 10000) linked = false;
 
   // complete -> idle after the hold time
   PState shown = pstate;
   if (shown == ST_COMPLETE && cfg.completeHoldS > 0 && millis() - completeAt > cfg.completeHoldS * 1000UL) shown = ST_IDLE;
-  if (!printerLink && cfg.printerHost.length() == 0) shown = ST_IDLE;
+  if (!linked) shown = cfg.printerHost.length() ? ST_OFFLINE : ST_IDLE;
+  int8_t step = linked ? stepNow : -1;
+  if (step == ST_COOL && shown == ST_COMPLETE) step = -1;               // let "complete" have its time first
+  if (step >= 0 && (cfg.steps >> step & 1)) shown = (PState)step; else step = -1;
 
   shownState = shown;
 
@@ -468,8 +571,15 @@ void loop() {
   else chosen = &cfg.states[shown];
   // follow-printer mode: some minutes after a print finishes, turn the light off; the next print wakes it
   Look offLook; offLook.effect = FX_OFF; offLook.c1 = 0; offLook.c2 = 0; offLook.speed = 50; offLook.bright = 100;
-  if (!previewActive && !apMode && !cfg.manual && !demoOn && cfg.offAfterMin > 0 && pstate == ST_COMPLETE &&
+  if (linked && !previewActive && !apMode && !cfg.manual && !demoOn && cfg.offAfterMin > 0 && pstate == ST_COMPLETE &&
       millis() - completeAt > cfg.offAfterMin * 60000UL) chosen = &offLook;
+  Look orderLook;
+  if (orderFx[0] && linked && !previewActive && !apMode && !cfg.manual && !demoOn) {
+    for (int i = 0; i < FX_COUNT; i++) if (!strcasecmp(orderFx, effectName(i))) {
+      orderLook.effect = i; orderLook.c1 = effectColor(i, 0); orderLook.c2 = effectColor(i, 1); orderLook.speed = 50; orderLook.bright = 100;
+      chosen = &orderLook;
+    }
+  }
   Look demoLook;
   if (demoOn) {
     if (demoAt == 0 || millis() - demoAt >= demoMs) {
@@ -486,10 +596,11 @@ void loop() {
   // always on does not sit in "done" after a print.
   bool follows = chosen == &cfg.states[shown], always = trio || chosen == &cfg.manualLook;
   fxin.live = 0;
-  if (printerLink && (follows || always)) {
+  if (linked && (follows || always)) {
     if (pstate == ST_HEATING) fxin.live = 1;
     else if (pstate == ST_PRINTING) fxin.live = 2;
     else if (pstate == ST_COMPLETE && follows) fxin.live = 3;
+    if (follows && step == ST_COOL) fxin.live = 1;                       // heat = what is left of it
   }
   if (trio) fxSetTriple(cfg.tripleLooks); else fxSetLook(*chosen, fxin.live);
   fxin.soundMod = !trio && chosen->react && chosen->effect != FX_SOUND;

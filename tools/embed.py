@@ -21,7 +21,7 @@ if not target.exists() or target.read_text() != text:
     target.write_text(text)
 
 rows = re.findall(r'^  \{"(.+?)", "(.+?)", 0x(\w{6}), 0x(\w{6}), (\d), (\d), (\d)\}', (root / "src/fx_list.h").read_text(), re.M)
-meta = {"effects": [[a, b, c, d, int(e), int(f), int(g)] for a, b, c, d, e, f, g in rows], "states": ["Offline", "Idle", "Heating", "Printing", "Paused", "Complete", "Error"]}
+meta = {"effects": [[a, b, c, d, int(e), int(f), int(g)] for a, b, c, d, e, f, g in rows], "states": re.findall(r'"(.+?)"', re.search(r"STATE_NAMES\[ST_COUNT\] = \{(.*?)\};", (root / "src/config.cpp").read_text(), re.S)[1])}
 mock = read("mock.js").replace("{{WASM}}", base64.b64encode((web / "fx.wasm").read_bytes()).decode()).replace("{{META}}", json.dumps(meta))
 icon = "data:image/svg+xml;base64," + base64.b64encode(read("icon.svg").encode()).decode()
 demo = page.replace('<link rel="manifest" href="/manifest.json">', "").replace("/icon.svg", icon).replace("<body>", "<body><script>" + mock + "</script>", 1)

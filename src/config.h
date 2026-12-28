@@ -14,7 +14,7 @@
 #define PIN_I2S_DIN    10
 
 #define FW_NAME        "Pulsar"
-#define FW_VERSION     "1.0.1"
+#define FW_VERSION     "1.1.0"
 
 // ---- Effects ----
 enum EffectId : uint8_t {
@@ -28,12 +28,15 @@ enum EffectId : uint8_t {
   FX_PACMAN, FX_NEON, FX_SONAR, FX_PLASMA, FX_METEOR, FX_BAND,
   FX_VOICE, FX_GHOST, FX_DESTRUCT, FX_FIVETONE, FX_POLICEBOX, FX_RACE, FX_STAR, FX_SHIELD, FX_INVADERS, FX_BOSS,
   FX_ORBIT, FX_PULSAR, FX_HEATUP, FX_LAYERS,
+  FX_HOMING, FX_PROBE, FX_WIPE, FX_FEED, FX_PULL, FX_SWAP,
   FX_COUNT
 };
 
 // ---- Printer states ----
 enum PState : uint8_t {
   ST_OFFLINE = 0, ST_IDLE, ST_HEATING, ST_PRINTING, ST_PAUSED, ST_COMPLETE, ST_ERROR,
+  // steps: shown on top of the states above while they last, each can be switched off (cfg.steps)
+  ST_HOMING, ST_LEVEL, ST_CLEAN, ST_LOAD, ST_UNLOAD, ST_CALIB, ST_TOOL, ST_FIRST, ST_LAST, ST_RUNOUT, ST_CANCEL, ST_COOL,
   ST_COUNT
 };
 
@@ -59,6 +62,7 @@ struct Config {
   bool manual = false;          // true = always show `manualLook`
   Look manualLook;
   Look states[ST_COUNT];
+  uint32_t steps = ~(1u << ST_LAST);  // bit per state: which steps may take over the light. "Almost done" starts off: it would cut in on the printing look
   bool triple = false;          // "three in one": the bar is split in three and each third shows its own look (only while Always on)
   Look tripleLooks[3];
   uint16_t completeHoldS = 120; // show "complete" this long, then idle
@@ -69,6 +73,7 @@ struct Config {
   String host = "pulsar";
   String printerHost;
   uint16_t printerPort = 7125;
+  String printerName;           // the printer's own name, to find it again when its address changes
 };
 
 extern Config cfg;

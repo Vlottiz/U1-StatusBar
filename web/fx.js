@@ -11,7 +11,7 @@ const FX = {
   // A strip is a canvas one pixel high, one pixel per light. The browser's own smoothing does the diffuser.
   strip(canvas, look, opt = {}) {
     const used = new Set([...this.strips].map(s => s.slot)); let slot = 0; while (used.has(slot)) slot++;
-    const s = { canvas, slot: slot % 160, look, seen: true, last: 0, opt, ctx: canvas.getContext('2d') };
+    const s = { canvas, slot: slot % 256, look, seen: true, last: 0, opt, ctx: canvas.getContext('2d') };
     canvas.width = this.n; canvas.height = 1; canvas._strip = s;
     this.strips.add(s);
     if (this.io) { s.seen = false; this.io.observe(canvas); }

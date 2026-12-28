@@ -38,10 +38,11 @@ let back;
 function edit(title, look, opt, onchange) {
   let cur = Object.assign({}, look); back = document.activeElement;
   $('stitle').textContent = title; $('sheet').hidden = false; document.body.style.overflow = 'hidden';
-  const strip = FX.strip($('sprev'), cur, { fast: 1 });
+  const strip = FX.strip($('sprev'), cur, { fast: 1, inputs: opt.inputs });
   const fire = () => { strip.look = cur; onchange(Object.assign({}, cur)); };
   function tune() {
     const t = $('stune'), e = EF[cur.effect]; t.textContent = '';
+    if (opt.step) { const l = el('label', 'sw wide', 'Show this step on the bar'), i = el('input'); i.type = 'checkbox'; i.checked = stepOn(opt.step); i.onchange = () => { C.steps = (i.checked ? C.steps | 1 << opt.step : C.steps & ~(1 << opt.step)) >>> 0; push({ steps: C.steps }); }; l.append(i, el('i')); t.append(l); }
     const color = (k, name) => { const l = el('label', '', name), i = el('input'); i.type = 'color'; i.value = '#' + cur[k]; i.oninput = () => { cur[k] = i.value.slice(1).toUpperCase(); fire(); }; l.append(i); return l; };
     const range = (k, name) => { const l = el('label', '', name + ' '), b = el('b', '', cur[k] + '%'), i = el('input'); i.type = 'range'; i.min = 1; i.max = 100; i.value = cur[k]; fill(i); i.oninput = () => { cur[k] = +i.value; b.textContent = i.value + '%'; fire(); }; l.append(b, i); return l; };
     if (e.colours > 0) t.append(color('c1', e.colours > 1 ? 'Colour 1' : 'Colour'));
@@ -59,15 +60,18 @@ $('sheet').onclick = e => { if (e.target === $('sheet')) closeSheet(); };
 addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
 
 /* ---------- lights ---------- */
-const lines = { Offline: 'Printer is off or out of reach', Idle: 'Printer is on, nothing to do', Heating: 'Warming up before a print', Printing: 'Print is running', Paused: 'Waiting for you', Complete: 'Print just finished', Error: 'Something went wrong' };
+const lines = { Offline: 'Printer is off or out of reach', Idle: 'Printer is on, nothing to do', Heating: 'Warming up before a print', Printing: 'Print is running', Paused: 'Waiting for you', Complete: 'Print just finished', Error: 'Something went wrong',
+  Homing: 'Finding its zero position', 'Bed leveling': 'Checking the plate and measuring the bed', 'Nozzle cleaning': 'Wiping the nozzle', 'Loading filament': 'Feeding, priming or refilling', 'Unloading filament': 'Pulling filament back out', Calibrating: 'Flow, nozzle offset or vibration', 'Tool change': '5 seconds after each switch while printing', 'First layer': 'Until layer 2 starts', 'Almost done': 'The last 5% of the print', 'Out of filament': 'Paused because a spool ran out', Cancelled: 'The first minute after you cancel', 'Cooling down': 'Bed or nozzle still too hot to touch' };
+const BASE = 7, stepOn = k => k < BASE || (C.steps >>> k & 1) === 1;
 function cards() {
   const root = $('cards'); FX.drop(root); root.textContent = '';
   const card = (name, line, look, opt, onchange) => {
     const b = el('button', 'card state'), r = el('div', 'row'), c = el('canvas', 'mini'); r.append(el('h3', '', name), el('span', 'tag push', 'Now')); r.lastChild.hidden = true;
+    if (opt.step && !stepOn(opt.step)) { r.append(el('span', 'tag off push', 'Off')); b.classList.add('off'); }
     b.append(r, c, el('span', '', EF[look.effect].name), el('span', 'small muted', line)); b._s = name; root.append(b);
     FX.strip(c, look, { inputs: opt.inputs }); b.onclick = () => edit(name, look, opt, onchange);
   };
-  if (mode === 'follow') C.states.forEach((l, k) => card(ST[k], lines[ST[k]] || '', l, { inputs: t => ST[k] === 'Heating' ? { live: 1, heat: Math.min(1, (t % 9000) / 7500) } : ST[k] === 'Printing' ? { live: 2 } : {} }, n => { C.states[k] = n; send('/api/preview', n); push({ states: C.states }); }));
+  if (mode === 'follow') C.states.forEach((l, k) => { if (k === BASE) { const h = el('div', 'steps'); h.append(el('h2', '', 'Print steps'), el('p', 'small muted', 'These take over for as long as the step lasts. Open one to change it or switch it off.')); root.append(h); } card(ST[k], lines[ST[k]] || '', l, { inputs: t => ST[k] === 'Heating' ? { live: 1, heat: Math.min(1, (t % 9000) / 7500) } : ST[k] === 'Printing' ? { live: 2 } : ST[k] === 'Almost done' ? { live: 2, progress: .95 + (t % 9000) / 180000 } : ST[k] === 'Cooling down' ? { live: 1, heat: 1 - (t % 12000) / 12000 } : {}, step: k >= BASE ? k : 0 }, n => { C.states[k] = n; send('/api/preview', n); push({ states: C.states }); }); });
   else if (mode === 'one') card('Always on', 'Same light whatever the printer does', C.manualLook, {}, n => { C.manualLook = n; push({ manual: true, triple: false, manualLook: n }); });
   else ['Left', 'Middle', 'Right'].forEach((n, k) => card(n, ['Follows nothing', 'Follows the bass', 'Follows the mids', 'Follows the highs'][C.tripleLooks[k].band || 0], C.tripleLooks[k], { band: true }, l => { C.tripleLooks[k] = l; push({ manual: true, triple: true, tripleLooks: C.tripleLooks }); }));
   $('mode').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.m === mode)); $('rand').hidden = mode !== 'three'; $('follow').classList.toggle('primary', mode === 'follow');
@@ -102,15 +106,16 @@ async function frame() {
 function title() {
   const p = S.link && S.state === 'Printing' ? ' ' + Math.round(S.progress * 100) + '%' : S.state === 'Heating' ? ' ' + Math.round(S.heat * 100) + '%' : '';
   const three = mode === 'three' && C.triple;
-  $('title').textContent = S.demo ? 'Playing them all' : S.ap && !C.manual ? 'Waiting for Wi-Fi' : S.printer || S.ap ? S.state + p : 'No printer yet';
+  $('title').textContent = S.demo ? 'Playing them all' : S.ap && !C.manual ? 'Waiting for Wi-Fi' : S.printer || S.ap ? (ST.indexOf(S.shown) >= BASE ? S.shown + (S.state === 'Printing' ? p : '') : S.state + p) : 'Looking for your printer';
   const look = C.manual ? C.manualLook : C.states[Math.max(0, ST.indexOf(S.shown || S.state))];
-  $('sub').textContent = S.demo ? S.demo : S.ap && !C.manual ? 'Pick "One effect" to use it without Wi-Fi' : three ? 'Split in three' : EF[look.effect].name + (C.manual ? ', always on' : '');
+  $('sub').textContent = S.demo ? S.demo : S.order && !C.manual ? S.order + ', asked for by the G-code' : S.ap && !C.manual ? 'Pick "One effect" to use it without Wi-Fi' : three ? 'Split in three' : EF[look.effect].name + (C.manual ? ', always on' : '');
   $('demo').textContent = S.demo ? 'Stop' : 'Play them all'; $('demo').classList.toggle('primary', !!S.demo);
   $('dot').className = S.link ? 'ok' : 'wait'; $('dot').title = S.link ? 'Connected to the printer' : 'Not connected to a printer';
   $('apnote').hidden = !S.ap; $('ver').textContent = S.fw; now();
 }
 async function status() {
-  try { S = await get('/api/status'); title(); } catch (e) { $('title').textContent = 'Connecting'; $('sub').textContent = 'The bar is not answering'; $('dot').className = ''; $('dot').title = 'The bar is not answering'; }
+  try { S = await get('/api/status'); title();
+    if (S.printer && !C.printerHost) { const c = await get('/api/config'); C.printerHost = c.printerHost; C.printerPort = c.printerPort; if ($('savebar').hidden) fields(); toast('Found your printer'); } } catch (e) { $('title').textContent = 'Connecting'; $('sub').textContent = 'The bar is not answering'; $('dot').className = ''; $('dot').title = 'The bar is not answering'; }
   setTimeout(status, 2000);
 }
 
@@ -136,7 +141,8 @@ $('v-setup').addEventListener('input', e => { if (e.target.type === 'file') retu
 $('save').onclick = async () => {
   const b = { lit: +$('litn').value, reverse: $('reverse').value === '1', save: 1 };
   NUM.forEach(k => b[k] = +$(k).value); TXT.forEach(k => b[k] = k === 'ssid' ? $(k).value : $(k).value.trim()); if ($('pass').value) b.pass = $('pass').value; else if (b.ssid !== C.ssid) b.pass = '';
-  const move = b.ssid !== C.ssid || b.pass !== undefined || b.host !== C.host;
+  const move = b.ssid !== C.ssid ||  b.pass !== undefined || b.host !== C.host;
+  Object.keys(b).forEach(k => { if (k !== 'save' && k !== 'pass' && b[k] === C[k]) delete b[k]; });
   let r; try { r = await post(b); } catch (e) { return toast('The bar is not answering'); }
   if (!r.ok) return toast(r.status === 400 ? 'Printer IP must be on your own network' : 'Could not save');
   Object.assign(C, b); delete C.pass; FX.n = C.leds; fields(); toast(move ? 'Restarting. Join your home Wi-Fi, then open http://' + C.host + '.local' : 'Saved'); if (move) clearTimeout(toast.t);

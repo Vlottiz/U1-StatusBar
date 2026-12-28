@@ -4,7 +4,7 @@
   const L = (n, c1, c2, speed, bright) => { const i = meta.effects.findIndex(e => e[0] === n), e = meta.effects[i]; return { effect: i, c1: c1 || e[2], c2: c2 || e[3], speed: speed || 50, bright: bright || 100, react: false, band: 0 }; };
   const cfg = { on: true, master: 70, reverse: true, leds: 27, lit: 0, order: 0, power: 550, manual: false, hold: 120, offMin: 0, mic: 50, triple: false, ssid: 'Home', host: 'pulsar', printerHost: '192.168.1.50', printerPort: 7125, hasPass: true,
     manualLook: L('Orbit'), tripleLooks: [L('Campfire'), L('Aurora'), L('Comet')],
-    states: [L('Twinkling stars', 0, 0, 30, 50), L('Orbit', 0, 0, 30, 70), L('Heat-up'), L('Layer by layer'), L('Breathing', 'FF8000'), L('Hyperspace jump'), L('Red alert')] };
+    states: [L('Twinkling stars', 0, 0, 30, 50), L('Orbit', 0, 0, 30, 70), L('Heat-up'), L('Layer by layer'), L('Breathing', 'FF8000'), L('Hyperspace jump'), L('Red alert'), L('Homing'), L('Bed probe'), L('Nozzle wipe'), L('Filament in'), L('Filament out'), L('Sonar', 'B090FF', '080014'), L('Tool swap'), L('Layer by layer', '8090FF', 'FFD060', 35), L('Progress bar', '60FF90', '004020', 70), L('Flashing', 'FF6000', '100400', 25), L('Breathing', 'FF2040', '000000', 40, 80), L('Heat-up', '2040FF', 'FF3010', 25, 60)], steps: ~(1 << 15) >>> 0 };
   let demo = 0, demoT = 0, preview = null, prevT = 0, t0 = performance.now(), last = 0;
   const eng = { ok: 0 }, S = {};
   WebAssembly.instantiate(wasm).then(({ instance }) => { eng.w = instance.exports; eng.w._initialize(); eng.ok = 1; });

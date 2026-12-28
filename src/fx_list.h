@@ -82,4 +82,10 @@ static const FxInfo FX_LIST[] = {
   {"Pulsar", "Space", 0xFFFFFF, 0xFF5080, 2, 0, 1},
   {"Heat-up", "Printing", 0x3060FF, 0xFF4010, 2, 0, 1},
   {"Layer by layer", "Printing", 0x40D8B0, 0xFF6020, 2, 0, 1},
+  {"Homing", "Printing", 0xFFFFFF, 0x40A0FF, 2, 0, 1},
+  {"Bed probe", "Printing", 0x40E0C0, 0xFFFFFF, 2, 0, 1},
+  {"Nozzle wipe", "Printing", 0x60D0FF, 0xFF7020, 2, 0, 1},
+  {"Filament in", "Printing", 0x50E080, 0x002010, 2, 0, 1},
+  {"Filament out", "Printing", 0xFFA030, 0x201000, 2, 0, 1},
+  {"Tool swap", "Printing", 0x40A0FF, 0xFFA060, 2, 0, 1},
 };

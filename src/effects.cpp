@@ -1074,6 +1074,82 @@ static void render(Layer &L, int n, float dt, const FxInputs &in, RGBf *out, flo
     }
   } break;
 
+  case FX_HOMING: {
+    // a carriage runs to one end, taps the endstop twice, runs to the other, taps, and goes to the middle
+    static const float key[][2] = { {0, .5f}, {.22f, 0}, {.27f, .1f}, {.33f, 0}, {.58f, 1}, {.63f, .9f}, {.69f, 1}, {.86f, .5f}, {1, .5f} };
+    float u = frac(t * sp / 4.2f), x = .5f; int s = 0;
+    while (s < 7 && u >= key[s + 1][0]) s++;
+    float f = clamp01((u - key[s][0]) / (key[s + 1][0] - key[s][0])); f = f * f * (3 - 2 * f);
+    x = key[s][1] + (key[s + 1][1] - key[s][1]) * f;
+    if (s != (int)L.m[0]) { if (s == 1 || s == 3) L.m[1] = 1; if (s == 4 || s == 6) L.m[2] = 1; L.m[0] = s; }
+    L.m[1] *= expf(-dt / 0.14f); L.m[2] *= expf(-dt / 0.14f);
+    fadeTrail(L, n, dt, 0.09f);
+    stamp(L, n, x * (n - 1), 1.6f, c1);
+    for (int i = 0; i < n; i++) {
+      float hit = L.m[1] * expf(-i / 2.5f) + L.m[2] * expf(-(n - 1 - i) / 2.5f);
+      out[i] = add(add(L.trail[i], mul(c2, 0.04f)), mul(c2, hit));
+    }
+  } break;
+
+  case FX_PROBE: {
+    // the probe hops from point to point; every touch leaves a mark until the whole bed is measured
+    int pts = max(3, n / 3); float T = 0.42f / sp, u = t / T; int k2 = (int)u, at = k2 % (pts + 3); float f = u - k2;
+    if (k2 != (int)L.m[0]) { L.m[0] = k2; L.m[1] = 1; }
+    L.m[1] *= expf(-dt / 0.1f);
+    float gap = (float)(n - 1) / (pts - 1), pos = at < pts ? (at - 1 + clamp01(f * 2.2f)) * gap : -9;
+    if (at == 0) pos = 0;
+    float gone = at >= pts + 2 ? 1 - f : 1;
+    for (int i = 0; i < n; i++) {
+      RGBf o = mul(c1, 0.03f);
+      for (int q = 0; q < pts; q++) if (q < at || (q == at && f > 0.45f)) {
+        float d = i - q * gap, lvl = 0.35f + 0.5f * hash01((uint32_t)(q * 971 + 7));                  // no bed is perfectly flat
+        o = maxc(o, mul(c1, lvl * gone * expf(-d * d / 0.9f)));
+      }
+      float d = i - pos;
+      out[i] = add(o, mul(c2, expf(-d * d / 0.8f) * (f > 0.45f && f < 0.7f ? 1.f : 0.5f)));
+    }
+  } break;
+
+  case FX_WIPE: {
+    // a dirty nozzle scrubs back and forth over the brush: the dirt (c2) comes off and leaves it clean (c1)
+    float u = frac(t * sp / 5.f), dirt = clamp01(1 - u / 0.75f);
+    float pos = c + sinf(t * sp * 11) * half * 0.55f;
+    fadeTrail(L, n, dt, 0.12f);
+    stamp(L, n, pos, 1.5f, mix(c1, c2, dirt));
+    if (frand() < dt * 30 * dirt) { int i = (int)(pos + (frand() - 0.5f) * 7); if (i >= 0 && i < n) L.trail[i] = maxc(L.trail[i], mul(c2, 0.7f)); }
+    float shine = u > 0.8f ? (u - 0.8f) / 0.2f * (half + 3) : -9;
+    for (int i = 0; i < n; i++) {
+      float d = fabsf(i - c), brush = d < half * 0.65f ? ((i & 1) ? 0.12f : 0.05f) : 0.015f, s = d - shine;
+      out[i] = add(add(L.trail[i], mul(c1, brush)), mul(mix(c1, WHITE, 0.5f), expf(-s * s / 1.5f) * 0.8f));
+    }
+  } break;
+
+  case FX_FEED: case FX_PULL: {
+    // filament pushed in (left to right) or pulled back out
+    bool in2 = k.effect == FX_FEED;
+    float u = frac(t * sp / 3.6f), front = clamp01(u / 0.7f), glow = u > 0.7f ? 1 - (u - 0.7f) / 0.3f : 1;
+    for (int i = 0; i < n; i++) {
+      float x = (i + 0.5f) / n, on = clamp01(((in2 ? front : 1 - front) - x) * n + 0.5f);
+      float ridge = 0.6f + 0.4f * sinf(i * 1.1f - (in2 ? 1 : -1) * t * sp * 9);                       // the drive gear moving it along
+      float tip = (i - (in2 ? front : 1 - front) * n) / 1.1f;
+      out[i] = add(mul(c2, 0.6f), mul(c1, on * ridge * (in2 ? glow : 1)));
+      if (u < 0.7f) out[i] = add(out[i], mul(mix(c1, WHITE, 0.6f), expf(-tip * tip)));
+    }
+  } break;
+
+  case FX_SWAP: {
+    // one toolhead leaves to the left, the next one comes in from the right and locks in with a flash
+    float u = frac(t * sp / 3.2f); bool odd = ((int)(t * sp / 3.2f)) & 1;
+    RGBf a = odd ? c2 : c1, b = odd ? c1 : c2;
+    float o1 = clamp01(u / 0.35f), i1 = clamp01((u - 0.35f) / 0.35f); o1 *= o1; i1 = 1 - (1 - i1) * (1 - i1);
+    float p1 = c - o1 * (c + 6), p2 = n + 5 - i1 * (n + 5 - c), lock = u > 0.7f ? expf(-(u - 0.7f) / 0.07f) : 0, w = n * 0.13f;
+    for (int i = 0; i < n; i++) {
+      float d1 = (i - p1) / w, d2 = (i - p2) / w;
+      RGBf o = add(mul(a, 0.9f * expf(-d1 * d1 * d1 * d1)), mul(b, 0.9f * expf(-d2 * d2 * d2 * d2)));
+      out[i] = add(o, add(mul(mix(b, WHITE, 0.6f), lock * expf(-fabsf(i - c) / 5)), mul(b, 0.02f)));
+    }
+  } break;
+
   default: for (int i = 0; i < n; i++) out[i] = BLACK;
   }
 }

@@ -9,7 +9,7 @@
   <nav id="nav"><button data-v="lights">Lights</button><button data-v="effects">Effects</button><button data-v="music">Music</button><button data-v="setup">Setup</button></nav>
   <span id="dot" title="Connecting"></span></div>
 <main>
-  <div class="card note" id="apnote" hidden><div><h3>Not on your Wi-Fi yet</h3><p class="small muted">The bar is running its own network. Join it to your home Wi-Fi so it can see the printer.</p></div><button class="primary" id="gowifi">Set up Wi-Fi</button></div>
+  <div class="card note" id="apnote" hidden><div><h3>Not on your Wi-Fi yet</h3><p class="small muted">The bar is running its own network. If it knew your Wi-Fi before, it keeps trying every 2 minutes while nobody is on this page.</p></div><button class="primary" id="gowifi">Set up Wi-Fi</button></div>
 
   <section class="card hero" id="hero">
     <div class="row"><div><h1 id="title">Connecting</h1><p class="muted" id="sub">&nbsp;</p></div>
@@ -52,7 +52,9 @@
     <div class="card"><h2>Printer</h2><button id="pscan">Find printers</button><div class="list" id="plist"></div>
       <div class="two"><label>Printer IP<input id="printerHost" placeholder="192.168.x.x" inputmode="decimal"></label><label>Port<input type="number" id="printerPort"></label></div>
       <div class="two"><label>Show "Complete" for (sec)<input type="number" id="hold" min="0" max="3600"></label><label>Light off after print (min)<input type="number" id="offMin" min="0" max="1440"></label></div>
-      <p class="small muted">0 minutes means the light stays on.</p></div>
+      <p class="small muted">0 minutes means the light stays on.</p>
+      <p class="small muted">You can leave the IP empty: the bar takes the printer it finds. If that printer gets a new address, the bar finds it again by its name.</p></div>
+    <div class="card"><h2>From your G-code</h2><p class="small muted">Put this line anywhere in a print, for example in the slicer's layer-change G-code. Any effect name works.</p><code>M117 light Fireworks</code><p class="small muted">And this one to go back to normal:</p><code>M117 light auto</code></div>
     <div class="card"><h2>The bar</h2>
       <label>Direction<select id="reverse"><option value="1">Normal</option><option value="0">Flipped</option></select></label><p class="small muted">Flip it if the progress bar fills from right to left.</p>
       <div class="two"><label>LED count<input type="number" id="leds" min="1" max="60"></label><label>Only light the first (0 = all)<input type="number" id="litn" min="0" max="60"></label></div>
