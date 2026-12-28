@@ -10,6 +10,7 @@
 #include "config.h"
 #include "effects.h"
 #include "steps.h"
+#include "moonraker.h"
 #include <DNSServer.h>
 #include "fx_list.h"
 #include "web_assets.h"
@@ -151,28 +152,43 @@ static float heatFraction(JsonVariantConst o) {
 
 // Local-only: this is the only place the firmware opens a connection (plus the local printer scan).
 // Both are limited to private network addresses by isPrivateIp(), so nothing can reach the internet.
+static volatile bool saveNeeded = false;   // the printer task found the right port; loop() writes it to flash
+static char linkWhy[72] = "";              // why there is no link, for the Setup page
+
+// No answer on the set port: look for one that works on the same address, every 5 seconds.
+static void findPort(const String &host, uint16_t port, int code) {
+  static uint32_t last = 0; static String lastHost; static uint16_t lastPort = 0;
+  if (host == lastHost && port == lastPort && millis() - last < 5000) return;
+  lastHost = host; lastPort = port;
+  uint16_t p = mkFindPort(host, port, 1000);
+  last = millis();
+  if (p && p != port) {
+    xSemaphoreTake(cfgMx, portMAX_DELAY);
+    if (cfg.printerHost == host && cfg.printerPort == port) { cfg.printerPort = p; saveNeeded = true; }   // unless it was changed meanwhile
+    xSemaphoreGive(cfgMx);
+    linkWhy[0] = 0;
+  }
+  else if (p) strlcpy(linkWhy, "The printer answers, but Klipper is not ready yet", sizeof linkWhy);
+  else if (code == 401 || code == 403) strlcpy(linkWhy, "The printer refuses the bar: it wants a login", sizeof linkWhy);
+  else if (code == -100 || code > 0) snprintf(linkWhy, sizeof linkWhy, "Something answers on port %u, but not as a Klipper printer", port);
+  else if (port == 7125 || port == 80) strlcpy(linkWhy, "No answer from this address on port 7125 or 80", sizeof linkWhy);
+  else snprintf(linkWhy, sizeof linkWhy, "No answer from this address on port %u, 7125 or 80", port);
+}
+
 static void pollPrinter() {
   static uint32_t last = 0;
   if (millis() - last < 1000) return;
   last = millis();
   xSemaphoreTake(cfgMx, portMAX_DELAY);
-  String host = cfg.printerHost;
+  String host = cfg.printerHost; uint16_t port = cfg.printerPort;
   xSemaphoreGive(cfgMx);
   if (WiFi.status() != WL_CONNECTED || host.length() == 0 || !isPrivateIp(host)) { printerLink = false; return; }
 
-  HTTPClient http;
-  http.setConnectTimeout(800);
-  http.setTimeout(1200);
-  String url = "http://" + host + ":" + String(cfg.printerPort) +
-    "/printer/objects/query?print_stats&virtual_sdcard&heater_bed&extruder&extruder1&extruder2&extruder3&webhooks&machine_state_manager&toolhead=extruder&display_status";
-  if (!http.begin(url)) { printerLink = false; return; }
-  int code = http.GET();
-  if (code != 200) { http.end(); printerLink = false; return; }
-  String body = http.getString();
-  http.end();
-
   JsonDocument d;
-  if (deserializeJson(d, body)) { printerLink = false; return; }
+  int code = mkGet(host, port, "/printer/objects/query?print_stats&virtual_sdcard&heater_bed&extruder&extruder1&extruder2&extruder3"
+                   "&webhooks&machine_state_manager&toolhead=extruder&display_status", d, 1000, 2000);
+  if (code != 200) { printerLink = false; findPort(host, port, code); return; }
+  linkWhy[0] = 0;
   JsonVariantConst s = d["result"]["status"];
   if (s.isNull()) { printerLink = false; return; }
   printerLink = true;
@@ -218,32 +234,32 @@ static void pollPrinter() {
   }
 }
 
-// ---------------- Printer scan (Moonraker on port 7125 across the local /24) ----------------
-struct FoundPrinter { String ip, name; bool sure; };   // sure = it answered as a Klipper printer
+// ---------------- Printer scan (Moonraker across the local /24) ----------------
+struct FoundPrinter { String ip, name; uint16_t port; };
 static FoundPrinter found[8];
 static volatile int foundN = 0, scanState = 0, scanDone = 0, workersLeft = 0;   // scanState: 0 idle, 1 scanning, 2 done
 static SemaphoreHandle_t scanMx;
 static IPAddress scanBase;
+
+// A device that is on answers within a few ms, or in up to a few hundred when its Wi-Fi is napping.
+static bool knock(IPAddress ip, uint16_t port) {
+  WiFiClient c; bool ok = c.connect(ip, port, 350);
+  c.stop(); return ok;
+}
 
 static void scanWorker(void *arg) {
   int w = (int)(intptr_t)arg;
   for (int h = 1 + w; h <= 254; h += 4) {
     IPAddress ip(scanBase[0], scanBase[1], scanBase[2], h);
     if (ip != WiFi.localIP()) {
-      WiFiClient c;
-      if (c.connect(ip, 7125, 150)) {
-        c.stop();
-        String name = "Printer"; bool sure = false;
-        HTTPClient http;
-        http.setConnectTimeout(800); http.setTimeout(1500);
-        if (http.begin("http://" + ip.toString() + ":7125/printer/info") && http.GET() == 200) {
-          JsonDocument d;
-          if (!deserializeJson(d, http.getString())) { const char *hn = d["result"]["hostname"] | ""; if (hn[0]) { name = hn; sure = true; } }
-        }
-        http.end();
+      String host = ip.toString();
+      for (uint16_t p : MK_PORTS) {
+        if (!knock(ip, p) || !mkIs(host, p, 1000)) continue;
+        String name = mkName(host, p);
         xSemaphoreTake(scanMx, portMAX_DELAY);
-        if (foundN < 8) { found[foundN].ip = ip.toString(); found[foundN].name = name; found[foundN].sure = sure; foundN++; }
+        if (foundN < 8) { found[foundN].ip = host; found[foundN].name = name; found[foundN].port = p; foundN++; }
         xSemaphoreGive(scanMx);
+        break;
       }
     }
     scanDone = scanDone + 1;
@@ -277,14 +293,15 @@ static void autoPrinter() {
     int hit = -1, hits = 0;
     xSemaphoreTake(scanMx, portMAX_DELAY);
     for (int i = 0; i < foundN; i++)
-      if (found[i].sure && (cfg.printerHost.length() == 0 || (cfg.printerName.length() && found[i].name == cfg.printerName))) { hit = i; hits++; }
+      if ((cfg.printerHost.length() == 0 || (cfg.printerName.length() && found[i].name == cfg.printerName))) { hit = i; hits++; }
     String ip = hits == 1 ? found[hit].ip : String(), nm = hits == 1 ? found[hit].name : String();
+    uint16_t pt = hits == 1 ? found[hit].port : 0;
     xSemaphoreGive(scanMx);
     if (hits == 1 && !printerLink && ip != cfg.printerHost) {
       xSemaphoreTake(cfgMx, portMAX_DELAY);
-      cfg.printerHost = ip; cfg.printerName = nm; cfg.printerPort = 7125;
+      cfg.printerHost = ip; cfg.printerName = nm; cfg.printerPort = pt;
       xSemaphoreGive(cfgMx);
-      strlcpy(learnt, ip.c_str(), sizeof learnt);
+      if (nm.length()) strlcpy(learnt, ip.c_str(), sizeof learnt);
       configSave();
     }
   }
@@ -292,16 +309,9 @@ static void autoPrinter() {
     lostAt = 0;
     if (cfg.printerHost != learnt && (!askedAt || now - askedAt > 60000)) {     // connected to an address for the first time: remember what the printer calls itself
       askedAt = now;
-      HTTPClient http; http.setConnectTimeout(500); http.setTimeout(800);
-      if (http.begin("http://" + cfg.printerHost + ":" + String(cfg.printerPort) + "/printer/info") && http.GET() == 200) {
-        JsonDocument d;
-        if (!deserializeJson(d, http.getString())) {
-          const char *hn = d["result"]["hostname"] | "";
-          if (hn[0]) strlcpy(learnt, cfg.printerHost.c_str(), sizeof learnt);
-          if (hn[0] && cfg.printerName != hn) { cfg.printerName = hn; configSave(); }
-        }
-      }
-      http.end();
+      String hn = mkName(cfg.printerHost, cfg.printerPort);
+      if (hn.length()) strlcpy(learnt, cfg.printerHost.c_str(), sizeof learnt);
+      if (hn.length() && cfg.printerName != hn) { cfg.printerName = hn; configSave(); }
     }
     return;
   }
@@ -412,7 +422,7 @@ static void setupWeb() {
     d["state"] = (int)scanState; d["progress"] = scanDone / 254.0f;
     JsonArray a = d["list"].to<JsonArray>();
     if (scanMx) xSemaphoreTake(scanMx, portMAX_DELAY);
-    for (int i = 0; i < foundN; i++) { JsonObject o = a.add<JsonObject>(); o["ip"] = found[i].ip; o["name"] = found[i].name; }
+    for (int i = 0; i < foundN; i++) { JsonObject o = a.add<JsonObject>(); o["ip"] = found[i].ip; o["name"] = found[i].name.length() ? found[i].name : String("Printer"); o["port"] = found[i].port; }
     if (scanMx) xSemaphoreGive(scanMx);
     String o; serializeJson(d, o); sendJson(o);
   });
@@ -435,7 +445,7 @@ static void setupWeb() {
     d["state"] = stateName(shownState == ST_OFFLINE ? ST_OFFLINE : pstate); d["shown"] = stateName(shownState); d["link"] = printerLink; d["progress"] = fxin.progress;
     d["ip"] = apMode ? WiFi.softAPIP().toString() : WiFi.localIP().toString();
     d["demo"] = demoOn ? effectName(demoIdx) : ""; d["ap"] = apMode; d["order"] = orderFx; d["heat"] = fxin.heat; d["mic"] = micOk;
-    d["printer"] = cfg.printerHost.length() > 0; d["heap"] = ESP.getFreeHeap(); d["fw"] = FW_VERSION;
+    d["printer"] = cfg.printerHost.length() > 0; d["port"] = cfg.printerPort; d["why"] = printerLink || !cfg.printerHost.length() ? "" : !isPrivateIp(cfg.printerHost) ? "Use the printer's IP address on your own network" : (const char *)linkWhy; d["heap"] = ESP.getFreeHeap(); d["fw"] = FW_VERSION;
     String o; serializeJson(d, o); sendJson(o);
   });
   server.on("/api/defaults", HTTP_POST, [] {
@@ -482,6 +492,7 @@ static void startAp() {
 
 static void wifiReady() {
   WiFi.setAutoReconnect(true);
+  WiFi.setSleep(false);              // it has a power cable, and without naps it answers faster
   MDNS.end(); MDNS.begin(cfg.host.c_str()); MDNS.addService("http", "tcp", 80);
 }
 
@@ -544,6 +555,7 @@ void loop() {
     static uint32_t lastTry = 0;
     if (millis() - lastTry > 10000) { lastTry = millis(); WiFi.reconnect(); }
   }
+  if (saveNeeded) { saveNeeded = false; configSave(); }
   autoPrinter();
   micUpdate();
 

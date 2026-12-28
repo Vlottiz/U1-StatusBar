@@ -14,7 +14,7 @@
 #define PIN_I2S_DIN    10
 
 #define FW_NAME        "Pulsar"
-#define FW_VERSION     "1.1.0"
+#define FW_VERSION     "1.1.1"
 
 // ---- Effects ----
 enum EffectId : uint8_t {

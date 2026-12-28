@@ -28,8 +28,8 @@
     if (p === '/api/preview') { demo = 0; preview = Object.assign({ speed: 50, bright: 100 }, body); prevT = performance.now() + 13000; return new Response('ok'); }
     if (p === '/api/demo') { demo = body.on ? 1 : 0; demoT = 0; return new Response('ok'); }
     if (p === '/api/frame') return new Response(frame());
-    if (p === '/api/status') { S.progress = (.42 + (performance.now() - t0) / 240000) % 1; return J({ state: 'Printing', shown: 'Printing', link: true, progress: S.progress, heat: 1, demo: demo ? meta.effects[demo][0] : '', ap: false, printer: true, fw: 'preview' }); }
-    if (p === '/api/scan') return isPost ? new Response('ok') : J({ state: 2, list: [{ ip: '192.168.1.50', name: 'Snapmaker U1' }] });
+    if (p === '/api/status') { S.progress = (.42 + (performance.now() - t0) / 240000) % 1; return J({ state: 'Printing', shown: 'Printing', link: true, progress: S.progress, heat: 1, demo: demo ? meta.effects[demo][0] : '', ap: false, printer: true, port: 7125, why: '', fw: 'preview' }); }
+    if (p === '/api/scan') return isPost ? new Response('ok') : J({ state: 2, list: [{ ip: '192.168.1.50', name: 'Snapmaker U1', port: 7125 }] });
     if (p === '/api/wifi') return isPost ? new Response('ok') : J({ busy: false, list: [{ ssid: 'Home', rssi: -52 }, { ssid: 'Garage', rssi: -71 }] });
     return new Response('ok');
   };

@@ -50,7 +50,8 @@
       <label>Network<input id="ssid" autocomplete="off"></label><label>Password<input type="password" id="pass" placeholder="Leave empty to keep" autocomplete="off"></label>
       <label>Device name<input id="host" autocomplete="off"></label><p class="small muted">You can open this page at http://<span id="hostv"></span>.local</p></div>
     <div class="card"><h2>Printer</h2><button id="pscan">Find printers</button><div class="list" id="plist"></div>
-      <div class="two"><label>Printer IP<input id="printerHost" placeholder="192.168.x.x" inputmode="decimal"></label><label>Port<input type="number" id="printerPort"></label></div>
+      <div class="two"><label>Printer IP<input id="printerHost" placeholder="192.168.x.x" inputmode="decimal"></label><label>Port<input type="number" id="printerPort"></label></div><p id="plink" class="small"></p>
+      <p class="small muted">If this port does not answer, the bar tries 7125 and 80 and keeps the one that works.</p>
       <div class="two"><label>Show "Complete" for (sec)<input type="number" id="hold" min="0" max="3600"></label><label>Light off after print (min)<input type="number" id="offMin" min="0" max="1440"></label></div>
       <p class="small muted">0 minutes means the light stays on.</p>
       <p class="small muted">You can leave the IP empty: the bar takes the printer it finds. If that printer gets a new address, the bar finds it again by its name.</p></div>

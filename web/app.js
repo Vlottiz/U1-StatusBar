@@ -114,7 +114,8 @@ function title() {
   $('apnote').hidden = !S.ap; $('ver').textContent = S.fw; now();
 }
 async function status() {
-  try { S = await get('/api/status'); title();
+  try { S = await get('/api/status'); title(); $('plink').textContent = S.link ? 'Connected on port ' + S.port : S.why || ''; $('plink').className = 'small ' + (S.link ? 'good' : 'bad');
+    if (S.port && S.port !== C.printerPort) { const f = $('printerPort'); if (+f.value === C.printerPort) f.value = S.port; C.printerPort = S.port; }
     if (S.printer && !C.printerHost) { const c = await get('/api/config'); C.printerHost = c.printerHost; C.printerPort = c.printerPort; if ($('savebar').hidden) fields(); toast('Found your printer'); } } catch (e) { $('title').textContent = 'Connecting'; $('sub').textContent = 'The bar is not answering'; $('dot').className = ''; $('dot').title = 'The bar is not answering'; }
   setTimeout(status, 2000);
 }
@@ -150,12 +151,12 @@ $('save').onclick = async () => {
 async function poll(url, button, label, box, row, done, none) {
   if (button.disabled) return; button.disabled = true; button.textContent = 'Looking...'; box.textContent = '';
   try { await send(url);
-    for (let i = 0; i < 40; i++) { await new Promise(r => setTimeout(r, 1000)); let s; try { s = await get(url); } catch (e) { continue; } if (done(s)) { box.textContent = ''; const seen = new Set(); s.list.forEach(x => { const b = row(x); if (b && !seen.has(b._k)) { seen.add(b._k); box.append(b); } }); if (!seen.size) box.append(el('p', 'small muted', none)); break; } }
+    for (let i = 0; i < 90; i++) { await new Promise(r => setTimeout(r, 1000)); let s; try { s = await get(url); } catch (e) { continue; } if (s.progress) button.textContent = 'Looking... ' + Math.round(s.progress * 100) + '%'; if (done(s)) { box.textContent = ''; const seen = new Set(); s.list.forEach(x => { const b = row(x); if (b && !seen.has(b._k)) { seen.add(b._k); box.append(b); } }); if (!seen.size) box.append(el('p', 'small muted', none)); break; } }
   } catch (e) { toast('The bar is not answering'); }
   button.disabled = false; button.textContent = label;
 }
 $('wscan').onclick = () => poll('/api/wifi', $('wscan'), 'Find networks', $('wlist'), x => { if (!x.ssid) return; const b = el('button', '', x.ssid); b._k = x.ssid; b.append(el('span', 'small muted', (x.rssi > -60 ? 'Strong' : x.rssi > -75 ? 'Good' : 'Weak') + (x.open ? ', open' : ''))); b.onclick = () => { $('ssid').value = x.ssid; $('savebar').hidden = false; $('pass').focus(); }; return b; }, s => !s.busy, 'No networks found. The bar only sees 2.4 GHz Wi-Fi.');
-$('pscan').onclick = () => S.ap ? toast('Join your Wi-Fi first') : poll('/api/scan', $('pscan'), 'Find printers', $('plist'), x => { const b = el('button', '', x.name); b._k = x.ip; b.append(el('span', 'small muted', x.ip)); b.onclick = async () => { const r = await post({ printerHost: x.ip, printerPort: 7125 }); if (r.ok) { C.printerHost = $('printerHost').value = x.ip; C.printerPort = $('printerPort').value = 7125; } toast(r.ok ? 'Printer set' : 'Could not save'); }; return b; }, s => s.state === 2, 'No printers found. Type its IP address below.');
+$('pscan').onclick = () => S.ap ? toast('Join your Wi-Fi first') : poll('/api/scan', $('pscan'), 'Find printers', $('plist'), x => { const b = el('button', '', x.name); b._k = x.ip; b.append(el('span', 'small muted', x.ip + ':' + x.port)); b.onclick = async () => { const r = await post({ printerHost: x.ip, printerPort: x.port }); if (r.ok) { C.printerHost = $('printerHost').value = x.ip; C.printerPort = $('printerPort').value = x.port; } toast(r.ok ? 'Printer set' : 'Could not save'); }; return b; }, s => s.state === 2, 'No printers found. Type its IP address below.');
 $('host').oninput = () => $('hostv').textContent = $('host').value;
 $('reboot').onclick = async () => { await send('/api/reboot'); toast('Restarting'); };
 const sure = on => { $('sure').hidden = !on; $('defaults').hidden = on; };
