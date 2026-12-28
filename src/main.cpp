@@ -346,9 +346,9 @@ static void setupWeb() {
     if (scanMx) xSemaphoreGive(scanMx);
     String o; serializeJson(d, o); sendJson(o);
   });
-  // Wi-Fi networks in range, for the setup page
+  // Wi-Fi networks in range, for the setup page. On the setup network this is the list made at start.
   server.on("/api/wifi", HTTP_POST, [] {
-    if (WiFi.scanComplete() != WIFI_SCAN_RUNNING) { WiFi.scanDelete(); WiFi.scanNetworks(true); }
+    if (!apMode && WiFi.scanComplete() != WIFI_SCAN_RUNNING) { WiFi.scanDelete(); WiFi.scanNetworks(true); }
     server.send(200, "text/plain", "ok");
   });
   server.on("/api/wifi", HTTP_GET, [] {
@@ -396,9 +396,14 @@ static void setupWeb() {
 // ---------------- Wi-Fi ----------------
 static void startAp() {
   apMode = true;
-  apSince = millis();
+  // One radio does both jobs. If the bar keeps looking for a router while it runs its own network, it leaves that network's
+  // channel all the time and nobody can join. So: stop looking, list the networks once, then be an access point and nothing else.
+  WiFi.setAutoReconnect(false);
   WiFi.disconnect();
-  WiFi.mode(WIFI_AP_STA);           // STA too, or it cannot look for networks
+  delay(100);
+  WiFi.scanNetworks();              // kept for the setup page
+  WiFi.mode(WIFI_AP);
+  apSince = millis();
   WiFi.softAP(FW_NAME "-Setup");
   dns.start(53, "*", WiFi.softAPIP());
 }
@@ -434,9 +439,9 @@ void loop() {
   server.handleClient();
   if (apMode) {
     dns.processNextRequest();
-    // The router may only have been slow to start (power cut): with a saved network, try again every 3 minutes unless someone is using the setup page.
+    // The router may only have been slow to start (power cut): with a saved network, try again every 10 minutes unless someone is using the setup page.
     if (WiFi.softAPgetStationNum() > 0) apSince = millis();
-    else if (cfg.ssid.length() && millis() - apSince > 180000UL) ESP.restart();
+    else if (cfg.ssid.length() && millis() - apSince > 600000UL) ESP.restart();
   }
   if (rebootPending && millis() > rebootAt) ESP.restart();
 
