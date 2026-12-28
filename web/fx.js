@@ -29,7 +29,8 @@ const FX = {
     const l = s.look, w = this.w;
     w.inputs(inp.live, inp.progress, inp.heat, inp.sound, inp.bass, inp.mid, inp.high);
     w.set(s.slot, l.effect, parseInt(l.c1, 16) || 0, parseInt(l.c2, 16) || 0, l.speed || 50, now);
-    w.draw(s.slot, this.n, now, dt);
+    if (s.opt.split) { const p = s.opt.split(now), h = x => parseInt(x, 16) || 0; w.split(s.slot, this.n, now, dt, h(p.nozzle), h(p.bed), h(p.ready), p.anim, p.t); }
+    else w.draw(s.slot, this.n, now, dt);
     return new Uint8Array(w.memory.buffer, this.px, this.n * 3);
   },
   paint(ctx, rgb, k = 1) {

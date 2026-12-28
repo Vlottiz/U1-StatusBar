@@ -62,6 +62,27 @@ addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
 /* ---------- lights ---------- */
 const lines = { Offline: 'Printer is off or out of reach', Idle: 'Printer is on, nothing to do', Heating: 'Warming up before a print', Printing: 'Print is running', Paused: 'Waiting for you', Complete: 'Print just finished', Error: 'Something went wrong',
   Homing: 'Finding its zero position', 'Bed leveling': 'Checking the plate and measuring the bed', 'Nozzle cleaning': 'Wiping the nozzle', 'Loading filament': 'Feeding, priming or refilling', 'Unloading filament': 'Pulling filament back out', Calibrating: 'Flow, nozzle offset or vibration', 'Tool change': '5 seconds after each switch while printing', 'First layer': 'Until layer 2 starts', 'Almost done': 'The last 5% of the print', 'Out of filament': 'Paused because a spool ran out', Cancelled: 'The first minute after you cancel', 'Cooling down': 'Bed or nozzle still too hot to touch' };
+const ANIMS = ['Meet in the middle', 'Double blink', 'Sweep', 'Sparkle', 'Ripple', 'Just fade'];
+let split0 = 0;
+function splitCard(root) {
+  const P = C.split, b = el('div', 'card splitcard'), c = el('canvas', 'mini'), cap = el('p', 'small muted'), g = el('div', 'three');
+  b.append(el('h2', '', 'Split bar'), el('p', 'small muted', 'Shows two temperatures at once while your printer warms up.'), c, cap);
+  FX.strip(c, C.states[3], { fast: 1, inputs: () => ({ live: 2, progress: .42 }), split: now => {
+    if (!split0) split0 = now; const t = (now - split0) / 1000 % 18.5;
+    const w = t < 6.5 ? 'Print starts: nozzle on the left, bed on the right' : t < 8.7 ? 'Both at temperature' : t < 11 ? 'Printing' : t < 16.5 ? 'Tool change: nozzle on the left, print on the right' : 'Printing again';
+    if (cap.textContent !== w) cap.textContent = w; return { nozzle: P.nozzle, bed: P.bed, ready: P.ready, anim: P.anim, t };
+  } });
+  const save = () => push({ split: P });
+  const color = (k, name) => { const l = el('label', '', name), i = el('input'); i.type = 'color'; i.value = '#' + P[k]; i.oninput = () => { P[k] = i.value.slice(1).toUpperCase(); save(); }; l.append(i); return l; };
+  g.append(color('nozzle', 'Nozzle'), color('bed', 'Bed'), color('ready', 'Ready'));
+  const al = el('label', '', 'When both are at temperature'), s = el('select'); ANIMS.forEach((n, k) => { const o = el('option', '', n); o.value = k; s.append(o); }); s.value = P.anim;
+  s.onchange = () => { P.anim = +s.value; split0 = performance.now() + 1000 - 5200; save(); }; al.append(s);
+  const sw = (k, name) => { const l = el('label', 'sw', name), i = el('input'); i.type = 'checkbox'; i.checked = P[k]; i.onchange = () => { P[k] = i.checked; save(); cards(); }; l.append(i, el('i')); return l; };
+  const play = el('button', '', 'Play it on the bar'); play.onclick = async () => { split0 = performance.now() + 1000; const r = await send('/api/split'); if (!r.ok) toast('Could not play it'); };
+  b.append(g, al, sw('start', 'Split when a print starts'), sw('tool', 'Split during a tool change'));
+  if (P.tool) b.append(sw('pre', 'Split early, while the next nozzle warms up'));
+  b.append(play); root.append(b);
+}
 const BASE = 7, stepOn = k => k < BASE || (C.steps >>> k & 1) === 1;
 function cards() {
   const root = $('cards'); FX.drop(root); root.textContent = '';
@@ -71,7 +92,7 @@ function cards() {
     b.append(r, c, el('span', '', EF[look.effect].name), el('span', 'small muted', line)); b._s = name; root.append(b);
     FX.strip(c, look, { inputs: opt.inputs }); b.onclick = () => edit(name, look, opt, onchange);
   };
-  if (mode === 'follow') C.states.forEach((l, k) => { if (k === BASE) { const h = el('div', 'steps'); h.append(el('h2', '', 'Print steps'), el('p', 'small muted', 'These take over for as long as the step lasts. Open one to change it or switch it off.')); root.append(h); } card(ST[k], lines[ST[k]] || '', l, { inputs: t => ST[k] === 'Heating' ? { live: 1, heat: Math.min(1, (t % 9000) / 7500) } : ST[k] === 'Printing' ? { live: 2 } : ST[k] === 'Almost done' ? { live: 2, progress: .95 + (t % 9000) / 180000 } : ST[k] === 'Cooling down' ? { live: 1, heat: 1 - (t % 12000) / 12000 } : {}, step: k >= BASE ? k : 0 }, n => { C.states[k] = n; send('/api/preview', n); push({ states: C.states }); }); });
+  if (mode === 'follow') C.states.forEach((l, k) => { if (k === BASE) { splitCard(root); const h = el('div', 'steps'); h.append(el('h2', '', 'Print steps'), el('p', 'small muted', 'These take over for as long as the step lasts. Open one to change it or switch it off.')); root.append(h); } card(ST[k], ST[k] === 'Heating' && C.split.start ? 'When you preheat by hand. A print uses the split bar.' : ST[k] === 'Tool change' && C.split.tool ? 'Replaced by the split bar' : lines[ST[k]] || '', l, { inputs: t => ST[k] === 'Heating' ? { live: 1, heat: Math.min(1, (t % 9000) / 7500) } : ST[k] === 'Printing' ? { live: 2 } : ST[k] === 'Almost done' ? { live: 2, progress: .95 + (t % 9000) / 180000 } : ST[k] === 'Cooling down' ? { live: 1, heat: 1 - (t % 12000) / 12000 } : {}, step: k >= BASE ? k : 0 }, n => { C.states[k] = n; send('/api/preview', n); push({ states: C.states }); }); });
   else if (mode === 'one') card('Always on', 'Same light whatever the printer does', C.manualLook, {}, n => { C.manualLook = n; push({ manual: true, triple: false, manualLook: n }); });
   else ['Left', 'Middle', 'Right'].forEach((n, k) => card(n, ['Follows nothing', 'Follows the bass', 'Follows the mids', 'Follows the highs'][C.tripleLooks[k].band || 0], C.tripleLooks[k], { band: true }, l => { C.tripleLooks[k] = l; push({ manual: true, triple: true, tripleLooks: C.tripleLooks }); }));
   $('mode').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.m === mode)); $('rand').hidden = mode !== 'three'; $('follow').classList.toggle('primary', mode === 'follow');
@@ -104,11 +125,14 @@ async function frame() {
   busy = false;
 }
 function title() {
-  const p = S.link && S.state === 'Printing' ? ' ' + Math.round(S.progress * 100) + '%' : S.state === 'Heating' ? ' ' + Math.round(S.heat * 100) + '%' : '';
-  const three = mode === 'three' && C.triple;
+  const p = S.link && S.state === 'Printing' ? ' ' + Math.round(S.progress * 100) + '%' : S.state === 'Heating' && S.split !== 1 ? ' ' + Math.round(S.heat * 100) + '%' : '';
+  const three = mode === 'three' && C.triple, pc = x => Math.round((x || 0) * 100) + '%';
   $('title').textContent = S.demo ? 'Playing them all' : S.ap && !C.manual ? 'Waiting for Wi-Fi' : S.printer || S.ap ? (ST.indexOf(S.shown) >= BASE ? S.shown + (S.state === 'Printing' ? p : '') : S.state + p) : 'Looking for your printer';
   const look = C.manual ? C.manualLook : C.states[Math.max(0, ST.indexOf(S.shown || S.state))];
   $('sub').textContent = S.demo ? S.demo : S.order && !C.manual ? S.order + ', asked for by the G-code' : S.ap && !C.manual ? 'Pick "One effect" to use it without Wi-Fi' : three ? 'Split in three' : EF[look.effect].name + (C.manual ? ', always on' : '');
+  if (S.split === 1) $('sub').textContent = 'Nozzle ' + pc(S.nozzle) + ', bed ' + pc(S.bed);
+  if (S.split === 2) $('sub').textContent = 'Nozzle warming up, ' + pc(S.nozzle);
+  if (S.split === 3) $('sub').textContent = 'Both at temperature';
   $('demo').textContent = S.demo ? 'Stop' : 'Play them all'; $('demo').classList.toggle('primary', !!S.demo);
   $('dot').className = S.link ? 'ok' : 'wait'; $('dot').title = S.link ? 'Connected to the printer' : 'Not connected to a printer';
   $('apnote').hidden = !S.ap; $('ver').textContent = S.fw; now();

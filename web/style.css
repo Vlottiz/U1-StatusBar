@@ -86,3 +86,4 @@ nav button{flex:1;padding:11px 4px}.seg{display:flex}.seg button{flex:1;padding:
 code{display:block;padding:11px 14px;border-radius:var(--rs);background:rgba(0,0,0,.35);border:1px solid var(--line);font:14px ui-monospace,Consolas,monospace}
 
 .good{color:#6ee7b7}.bad{color:#ffa37a}#plink:empty{display:none}
+.splitcard{grid-column:1/-1;margin-top:14px;display:grid;gap:14px}.splitcard canvas{height:22px}.three{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.splitcard button{justify-self:start}

@@ -14,7 +14,7 @@
 #define PIN_I2S_DIN    10
 
 #define FW_NAME        "Pulsar"
-#define FW_VERSION     "1.1.2"
+#define FW_VERSION     "1.2.0"
 
 // ---- Effects ----
 enum EffectId : uint8_t {
@@ -50,6 +50,16 @@ struct Look {
   uint8_t band = 0;   // three-in-one only: this third follows 1 = bass (drums), 2 = mids (instruments), 3 = highs (cymbals)
 };
 
+// The bar split in two while something heats up
+enum ReadyAnim : uint8_t { RA_MEET = 0, RA_BLINK, RA_SWEEP, RA_SPARKLE, RA_RIPPLE, RA_NONE, RA_COUNT };
+struct SplitCfg {
+  bool start = true;            // start of a print: nozzle left, bed right
+  bool tool = true;             // tool change: nozzle left, the printing light right
+  bool pre = true;              // already split while the next nozzle warms up in the background
+  uint32_t nozzle = 0xFF7020, bed = 0x40A0FF, ready = 0x50FF90;
+  uint8_t anim = RA_MEET;       // what happens when both are at temperature
+};
+
 struct Config {
   // lights
   bool on = true;
@@ -63,6 +73,7 @@ struct Config {
   Look manualLook;
   Look states[ST_COUNT];
   uint32_t steps = ~(1u << ST_LAST);  // bit per state: which steps may take over the light. "Almost done" starts off: it would cut in on the printing look
+  SplitCfg split;
   bool triple = false;          // "three in one": the bar is split in three and each third shows its own look (only while Always on)
   Look tripleLooks[3];
   uint16_t completeHoldS = 120; // show "complete" this long, then idle

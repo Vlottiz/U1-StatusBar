@@ -140,6 +140,10 @@ static void micUpdate() {
 // ---------------- Printer (Moonraker over HTTP) ----------------
 // Local-only: this is the only place the firmware opens a connection (plus the local printer scan).
 // Both are limited to private network addresses by isPrivateIp(), so nothing can reach the internet.
+static volatile uint8_t heatScene = 0;     // see HeatWatch in steps.h
+static volatile uint32_t heatReady = 0;
+static uint32_t splitDemoAt = 0;          // "Play it on the bar"
+static uint8_t splitNow = SP_NONE;
 static volatile bool saveNeeded = false;   // the printer task found the right port; loop() writes it to flash
 static char linkWhy[72] = "";              // why there is no link, for the Setup page
 
@@ -186,7 +190,8 @@ static void pollPrinter() {
   fxin.progress = s["virtual_sdcard"]["progress"] | 0.f;
 
   static HeatWatch heat;
-  heat.update(s, millis());
+  heat.update(s, millis(), cfg.split.pre);
+  fxin.nozzle = heat.nozzle; fxin.bed = heat.bed; heatScene = heat.scene; heatReady = heat.readyN;
   fxin.heat = heat.level;
   fxin.heating = heat.on;
 
@@ -194,13 +199,13 @@ static void pollPrinter() {
   if (strcmp(wh, "ready") != 0) ns = ST_ERROR;
   else if (!strcmp(ps, "error")) ns = ST_ERROR;
   else if (!strcmp(ps, "paused")) ns = ST_PAUSED;
-  else if (!strcmp(ps, "printing")) ns = fxin.heating ? ST_HEATING : ST_PRINTING;
+  else if (!strcmp(ps, "printing")) ns = fxin.heating && !(cfg.split.tool && heat.scene == 2) ? ST_HEATING : ST_PRINTING;
   else if (!strcmp(ps, "complete")) ns = ST_COMPLETE;
   else ns = fxin.heating ? ST_HEATING : ST_IDLE;
 
   bool printing = !strcmp(ps, "printing"), paused = !strcmp(ps, "paused");
   static StepTracker steps;
-  stepNow = steps.update(s, ns, fxin.progress, heat.anyOn, millis());
+  stepNow = steps.update(s, ns, fxin.progress, heat.anyOn, millis(), cfg.split.tool);
   if (stepNow == ST_COOL) fxin.heat = steps.hot;
 
   // M117 light <effect> anywhere in the G-code, M117 light auto to go back. Only while a print is on.
@@ -341,7 +346,7 @@ static void setupWeb() {
   server.on("/api/demo", HTTP_POST, [] {
     JsonDocument d;
     if (deserializeJson(d, server.arg("plain"))) { server.send(400, "text/plain", "bad json"); return; }
-    demoOn = d["on"] | false;
+    demoOn = d["on"] | false; splitDemoAt = 0;
     demoMs = constrain((int)(d["ms"] | 2000), 500, 60000);
     demoAt = 0;
     server.send(200, "text/plain", "ok");
@@ -384,7 +389,7 @@ static void setupWeb() {
   server.on("/api/preview", HTTP_POST, [] {
     JsonDocument d;
     if (deserializeJson(d, server.arg("plain"))) { server.send(400, "text/plain", "bad json"); return; }
-    demoOn = false;
+    demoOn = false; splitDemoAt = 0;
     previewLook = cfg.manualLook;
     previewLook.effect = constrain((int)(d["effect"] | 0), 0, FX_COUNT - 1);
     previewLook.c1 = strtoul(d["c1"] | "FFFFFF", nullptr, 16);
@@ -393,6 +398,10 @@ static void setupWeb() {
     previewLook.bright = constrain((int)(d["bright"] | 80), 1, 100);
     previewLook.react = d["react"] | false;
     previewActive = true; previewUntil = millis() + 12000;
+    server.send(200, "text/plain", "ok");
+  });
+  server.on("/api/split", HTTP_POST, [] {      // play the warm-up and tool change once
+    demoOn = false; previewActive = false; splitDemoAt = max(1UL, millis());
     server.send(200, "text/plain", "ok");
   });
   server.on("/api/scan", HTTP_POST, [] { startScan(); server.send(200, "text/plain", "ok"); });
@@ -423,7 +432,7 @@ static void setupWeb() {
     JsonDocument d;
     d["state"] = stateName(shownState == ST_OFFLINE ? ST_OFFLINE : pstate); d["shown"] = stateName(shownState); d["link"] = printerLink; d["progress"] = fxin.progress;
     d["ip"] = apMode ? WiFi.softAPIP().toString() : WiFi.localIP().toString();
-    d["demo"] = demoOn ? effectName(demoIdx) : ""; d["ap"] = apMode; d["order"] = orderFx; d["heat"] = fxin.heat; d["mic"] = micOk;
+    d["demo"] = demoOn ? effectName(demoIdx) : ""; d["ap"] = apMode; d["order"] = orderFx; d["split"] = splitNow; d["nozzle"] = fxin.nozzle; d["bed"] = fxin.bed; d["heat"] = fxin.heat; d["mic"] = micOk;
     d["printer"] = cfg.printerHost.length() > 0; d["port"] = cfg.printerPort; d["why"] = printerLink || !cfg.printerHost.length() ? "" : !isPrivateIp(cfg.printerHost) ? "Use the printer's IP address on your own network" : (const char *)linkWhy; d["heap"] = ESP.getFreeHeap(); d["fw"] = FW_VERSION;
     String o; serializeJson(d, o); sendJson(o);
   });
@@ -582,7 +591,26 @@ void loop() {
     demoLook.speed = 50; demoLook.bright = 100;
     chosen = &demoLook;
   }
-  bool trio = !demoOn && !previewActive && cfg.manual && cfg.triple;
+  // ---- split bar ----
+  static uint32_t seenReady = 0, readyAt = 0;
+  if (heatReady != seenReady) { seenReady = heatReady; readyAt = max(1UL, millis()); }
+  if (readyAt && millis() - readyAt > (uint32_t)(READY_S * 1000)) readyAt = 0;
+  FxInputs live = fxin;
+  splitNow = SP_NONE;
+  bool showing = splitDemoAt != 0;
+  if (showing && !fxSplitDemo((millis() - splitDemoAt) / 1000.f, splitNow, live.nozzle, live.bed)) { splitDemoAt = 0; showing = false; }
+  if (!showing) {
+    splitNow = SP_NONE;
+    bool busy = step >= ST_HOMING && step <= ST_CALIB;    // a step with its own light goes first
+    if (linked && chosen == &cfg.states[shown] && (pstate == ST_HEATING || pstate == ST_PRINTING)) {
+      if (cfg.split.start && readyAt) splitNow = SP_READY;
+      else if (cfg.split.start && heatScene == 1 && !busy) splitNow = SP_START;
+      else if (cfg.split.tool && heatScene == 2 && !busy) splitNow = SP_TOOL;
+    }
+  }
+  if (splitNow == SP_START || splitNow == SP_READY || showing) shown = ST_PRINTING;   // what comes out from under it
+  if (splitNow != SP_NONE || showing) chosen = &cfg.states[shown];
+  bool trio = !showing && !demoOn && !previewActive && cfg.manual && cfg.triple;
   // Effects that follow a print get told what the printer is doing. Not in demo mode or a preview, and an effect that is
   // always on does not sit in "done" after a print.
   bool follows = chosen == &cfg.states[shown], always = trio || chosen == &cfg.manualLook;
@@ -593,14 +621,17 @@ void loop() {
     else if (pstate == ST_COMPLETE && follows) fxin.live = 3;
     if (follows && step == ST_COOL) fxin.live = 1;                       // heat = what is left of it
   }
+  if (showing || splitNow != SP_NONE) fxin.live = 2;
+  live.live = fxin.live;
   if (trio) fxSetTriple(cfg.tripleLooks); else fxSetLook(*chosen, fxin.live);
-  fxin.soundMod = !trio && chosen->react && chosen->effect != FX_SOUND;
+  fxSplit(splitNow);
+  live.soundMod = !trio && splitNow == SP_NONE && chosen->react && chosen->effect != FX_SOUND;
 
   bool feed = millis() - feedAt < 1500;   // a song is being sent from the music page: use it instead of the microphone
-  fxin.bass = feed ? feedBand[0] : micBand[0];
-  fxin.mid  = feed ? feedBand[1] : micBand[1];
-  fxin.high = feed ? feedBand[2] : micBand[2];
+  live.bass = feed ? feedBand[0] : micBand[0];
+  live.mid  = feed ? feedBand[1] : micBand[1];
+  live.high = feed ? feedBand[2] : micBand[2];
 
   static uint32_t lastFx = 0;
-  if (millis() - lastFx >= 16) { lastFx = millis(); fxFrame(fxin); }
+  if (millis() - lastFx >= 16) { lastFx = millis(); fxFrame(live); }
 }

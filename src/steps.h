@@ -14,41 +14,66 @@ static int stepFromAction(int a) {
   return -1;
 }
 
-// Is the printer waiting for heat? Goes by the temperatures, not by the position in the file: Orca puts pictures at the top
-// of a file, so a print can be a few percent in before the first heater is switched on.
+// Is the printer waiting for heat, and what should the split bar show? Goes by the temperatures, not by the position in the
+// file: Orca puts pictures at the top of a file, so a print can be a few percent in before the first heater is switched on.
 struct HeatWatch {
   bool on = false, anyOn = false;
-  float level = 1;          // how far along, 0..1
-  bool begun = false;       // the print itself has started. From then on only the nozzle in use counts:
-                            // the printer warms up the next tool in the background and may raise the bed without waiting
-  uint32_t lastAt = 0;
+  float level = 1;          // everything together, 0..1
+  float nozzle = 0, bed = 0;// the two gauges, 0..1
+  int scene = 0;            // 0 nothing, 1 a print is warming up, 2 a nozzle warms up in the middle of a print
+  uint32_t readyN = 0;      // goes up by one each time bed and nozzle have reached printing temperature
+  bool begun = false;       // the print itself has started
+  bool ready = false, warmed = false;
+  float from[5] = {}, last[5] = {}, seen[5] = {};
+  bool low[5] = {};
+  char tool[16] = "";
+  uint32_t toolAt = 0, hotAt = 0;
 
-  void update(JsonVariantConst s, uint32_t now) {
+  // pre: also when the next nozzle warms up in the background
+  void update(JsonVariantConst s, uint32_t now, bool pre = true) {
     static const char *H[] = {"heater_bed", "extruder", "extruder1", "extruder2", "extruder3"};
-    const char *ps = s["print_stats"]["state"] | "standby", *tool = s["toolhead"]["extruder"] | "extruder";
+    if (!now) now = 1;
+    const char *ps = s["print_stats"]["state"] | "standby", *tl = s["toolhead"]["extruder"] | "extruder";
     bool printing = !strcmp(ps, "printing");
-    if (!printing && strcmp(ps, "paused")) begun = false;
-    bool cold = false, needed = false; int n = 0; float sum = 0; anyOn = false;
-    for (const char *h : H) {
-      float tgt = s[h]["target"] | 0.f, tmp = s[h]["temperature"] | 0.f;
-      if (tgt < 1) continue;
+    if (!printing && strcmp(ps, "paused")) { begun = ready = warmed = false; toolAt = hotAt = 0; }
+    if (strcmp(tl, tool)) { if (tool[0] && printing && (begun || ready)) toolAt = now; strncpy(tool, tl, sizeof tool - 1); }
+
+    float tgt[5], frac[5], sum = 0; int n = 0, act = 1; anyOn = false;
+    for (int i = 0; i < 5; i++) {
+      float tmp = s[H[i]]["temperature"] | 0.f; tgt[i] = s[H[i]]["target"] | 0.f;
+      if (!strcmp(H[i], tl)) act = i;
+      if (tgt[i] > last[i] && (last[i] < 1 || begun || tmp < from[i])) from[i] = seen[i] > 0 ? fminf(tmp, seen[i]) : tmp;         // the gauge starts where the heating starts
+      last[i] = tgt[i]; seen[i] = tmp;
+      if (tgt[i] < 1) { low[i] = false; frac[i] = 0; continue; }
       anyOn = true;
-      bool low = tmp < tgt - (on ? 3 : 6);                    // two limits, or it would flicker around the target
-      if (low && (h == H[0] || !strcmp(h, tool))) needed = true;
-      if (begun && strcmp(h, tool)) continue;
-      if (low) cold = true;
-      sum += constrain(tmp / tgt, 0.f, 1.f); n++;
+      low[i] = tmp < tgt[i] - (low[i] ? 3 : 6);                                                // two limits, or it would flicker around the target
+      frac[i] = !low[i] ? 1.f : constrain((tmp - from[i]) / fmaxf(tgt[i] - 2 - from[i], 1), 0.f, 0.99f);
+      sum += constrain(tmp / tgt[i], 0.f, 1.f); n++;
     }
-    if (printing && !needed && ((int)(s["print_stats"]["info"]["current_layer"] | 0) >= 1 || (float)(s["print_stats"]["filament_used"] | 0.f) > 300)) {
-      if (!begun) lastAt = 0;
-      begun = true;
-    }
-    int act = s["machine_state_manager"]["action_code"] | 0;
-    if (act == 3 || act == 257) cold = true;                  // U1: warming the chamber, or the bed before leveling
-    level = n ? sum / n : 1;
-    if (cold) lastAt = now ? now : 1;
-    // Bed done, nozzle next: bridge the seconds in between while the print has not begun.
-    on = cold || (printing && !begun && lastAt && now - lastAt < 5000);
+    level = n ? sum / n : 1; bed = frac[0];
+    if (!printing) { scene = 0; on = low[0] || low[1] || low[2] || low[3] || low[4]; return; }
+
+    // before the print: the nozzle in use, or the hottest one if that is still off
+    int noz = act;
+    if (tgt[act] < 1) for (int i = 1; i < 5; i++) if (tgt[i] > tgt[noz]) noz = i;
+    if (!low[0] && !low[act] && ((int)(s["print_stats"]["info"]["current_layer"] | 0) >= 1 || (float)(s["print_stats"]["filament_used"] | 0.f) > 300)) begun = true;
+
+    int a = s["machine_state_manager"]["action_code"] | 0;
+    bool room = a == 3 || a == 257;                                                            // U1: warming the chamber, or the bed before leveling
+    // Below 170 is not a printing temperature: many printers stop at 140 to 160 to probe the bed.
+    bool hot = tgt[noz] >= 170 && !low[noz] && !low[0] && !room;
+    if (!hot) hotAt = 0; else if (!hotAt) hotAt = now;
+    if (ready && !begun && low[0]) ready = false;
+    if (!ready && (begun || (hot && (tgt[0] > 0 || now - hotAt > 3000)))) { ready = true; if (warmed) readyN++; warmed = false; }
+
+    if (!ready) { scene = 1; warmed = true; on = true; nozzle = frac[noz]; return; }
+    on = low[act];
+    int show = 0;
+    if (low[act] || (toolAt && now - toolAt < 4000)) show = act;                               // at least 4 seconds, also if it was hot already
+    else if (pre && begun) for (int i = 1; i < 5; i++) if (i != act && low[i] && tgt[i] >= 170) show = i;
+    scene = show ? 2 : 0;
+    if (show) nozzle = frac[show];
+    if (show == act) level = frac[act];
   }
 };
 
@@ -60,7 +85,7 @@ struct StepTracker {
   bool wasCancelled = false, first = true;
   int shown = -1;
 
-  int update(JsonVariantConst s, PState state, float progress, bool heatersOn, uint32_t now) {
+  int update(JsonVariantConst s, PState state, float progress, bool heatersOn, uint32_t now, bool noTool = false) {
     const char *ps = s["print_stats"]["state"] | "standby", *tl = s["toolhead"]["extruder"] | "";
     bool paused = !strcmp(ps, "paused"), cancelled = !strcmp(ps, "cancelled");
     if (strcmp(tl, tool)) {
@@ -78,7 +103,7 @@ struct StepTracker {
     if (state == ST_ERROR) st = -1;
     else if (st >= 0) {}
     else if (paused && strstr(s["print_stats"]["exception"]["message"] | "", "runout")) st = ST_RUNOUT;
-    else if (toolAt && now - toolAt < 5000 && !strcmp(ps, "printing")) st = ST_TOOL;     // also while the new tool still heats up
+    else if (!noTool && toolAt && now - toolAt < 5000 && !strcmp(ps, "printing")) st = ST_TOOL;     // also while the new tool still heats up
     else if (state == ST_PRINTING) {
       int layer = s["print_stats"]["info"]["current_layer"] | 0;
       if (layer == 1) st = ST_FIRST;

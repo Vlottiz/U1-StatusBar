@@ -21,7 +21,7 @@ static void heat(const char *what, bool want, const char *st, int bed, int bedT,
 }
 static void heating() {
   heat("idle", false, "standby", 22, 0, 22, 0, 22, 0, "extruder", 0, 0);
-  heat("print starts, no heater on yet (file already at 4%)", false, "printing", 22, 0, 22, 0, 22, 0, "extruder", 0, 0);
+  heat("print starts, no heater on yet (file already at 4%)", true, "printing", 22, 0, 22, 0, 22, 0, "extruder", 0, 0);
   heat("bed on", true, "printing", 23, 60, 22, 0, 22, 0, "extruder", 0, 0);
   heat("bed nearly there", true, "printing", 56, 60, 22, 0, 22, 0, "extruder", 0, 0);
   heat("bed done, 1 s later: bridged", true, "printing", 60, 60, 22, 0, 22, 0, "extruder", 0, 0, 0, 1000);
@@ -38,6 +38,46 @@ static void heating() {
   heat("preheating by hand", true, "standby", 30, 60, 22, 0, 22, 0, "extruder", 0, 0);
   heat("U1 warms the chamber", true, "printing", 60, 60, 220, 220, 22, 0, "extruder", 0, 0, 3);
   heat("printer without layer numbers, printing", false, "printing", 60, 60, 220, 220, 22, 0, "extruder", 0, 400, 0, 1000);
+}
+static void scene(const char *what, int want, int readyWant, float nz, float bd, const char *st, int bed, int bedT, int n0, int t0, int n1, int t1, const char *tool, int layer, int used, uint32_t dt = 1000) {
+  bool dummy = W.on; (void)dummy;
+  now += dt; JsonDocument d; JsonObject s = d.to<JsonObject>();
+  s["print_stats"]["state"] = st; s["print_stats"]["filament_used"] = used; s["print_stats"]["info"]["current_layer"] = layer; s["toolhead"]["extruder"] = tool;
+  s["heater_bed"]["temperature"] = bed; s["heater_bed"]["target"] = bedT; s["extruder"]["temperature"] = n0; s["extruder"]["target"] = t0; s["extruder1"]["temperature"] = n1; s["extruder1"]["target"] = t1;
+  W.update(d.as<JsonVariantConst>(), now);
+  bool ok = W.scene == want && (int)W.readyN == readyWant && (nz < 0 || fabsf(W.nozzle - nz) < 0.03f) && (bd < 0 || fabsf(W.bed - bd) < 0.03f); bad += !ok;
+  printf("%s split: %-45s scene %d ready %u nozzle %.2f bed %.2f\n", ok ? "ok  " : "FAIL", what, W.scene, (unsigned)W.readyN, W.nozzle, W.bed);
+}
+static void splitBar() {
+  W = HeatWatch();
+  scene("idle", 0, 0, -1, -1, "standby", 20, 0, 20, 0, 20, 0, "extruder", 0, 0);
+  scene("print starts: both empty", 1, 0, 0, 0, "printing", 20, 0, 20, 0, 20, 0, "extruder", 0, 0);
+  scene("bed halfway", 1, 0, 0, .53, "printing", 40, 60, 20, 0, 20, 0, "extruder", 0, 0);
+  scene("bed there, nozzle at 150 for probing", 1, 0, 1, 1, "printing", 60, 60, 150, 150, 20, 0, "extruder", 0, 0);
+  scene("still probing 30 s later: no ready yet", 1, 0, 1, 1, "printing", 60, 60, 150, 150, 20, 0, "extruder", 0, 0, 30000);
+  scene("nozzle on to 220: keeps counting from cold", 1, 0, .81, 1, "printing", 60, 60, 180, 220, 20, 0, "extruder", 0, 0);
+  scene("both there: ready, once", 0, 1, -1, 1, "printing", 60, 60, 219, 220, 20, 0, "extruder", 0, 0);
+  scene("purging", 0, 1, -1, 1, "printing", 60, 60, 220, 220, 20, 0, "extruder", 0, 50);
+  scene("layer 1", 0, 1, -1, 1, "printing", 60, 60, 220, 220, 20, 0, "extruder", 1, 80);
+  scene("next nozzle warms up in the background", 2, 1, 0, 1, "printing", 60, 60, 220, 220, 20, 220, "extruder", 3, 900);
+  scene("halfway", 2, 1, .5, 1, "printing", 60, 60, 220, 220, 119, 220, "extruder", 3, 900);
+  scene("tools change while it is nearly hot", 2, 1, .87, 1, "printing", 60, 60, 220, 150, 192, 220, "extruder1", 3, 900);
+  scene("hot: stays 4 s from the change", 2, 1, 1, 1, "printing", 60, 60, 200, 150, 220, 220, "extruder1", 3, 900);
+  scene("back to printing", 0, 1, -1, 1, "printing", 60, 60, 160, 150, 220, 220, "extruder1", 3, 900, 4000);
+  scene("change to a nozzle that is hot already", 2, 1, 1, 1, "printing", 60, 60, 220, 220, 220, 220, "extruder", 4, 1200);
+  scene("over", 0, 1, -1, 1, "printing", 60, 60, 220, 220, 220, 220, "extruder", 4, 1200, 5000);
+  scene("nozzle parked at 150 is not a tool change", 0, 1, -1, 1, "printing", 60, 60, 220, 220, 100, 150, "extruder", 4, 1300);
+  scene("paused", 0, 1, -1, 1, "paused", 60, 60, 100, 0, 100, 150, "extruder", 4, 1300);
+  scene("resumed, nozzle has to warm up again", 2, 1, -1, 1, "printing", 60, 60, 100, 220, 100, 150, "extruder", 4, 1300);
+  scene("complete", 0, 1, -1, 0, "complete", 60, 0, 220, 0, 100, 0, "extruder", 90, 9000);
+  scene("second print on a warm printer", 1, 1, 0, 0, "printing", 50, 60, 120, 220, 90, 0, "extruder", 0, 0);
+  scene("ready again", 0, 2, -1, 1, "printing", 60, 60, 220, 220, 90, 0, "extruder", 0, 0);
+  W = HeatWatch();
+  scene("bar restarts in the middle of a print: nothing", 0, 0, -1, 1, "printing", 60, 60, 220, 220, 20, 0, "extruder", 40, 5000);
+  W = HeatWatch();
+  scene("cold bed print", 1, 0, -1, 0, "printing", 20, 0, 60, 220, 20, 0, "extruder", 0, 0);
+  scene("nozzle hot, maybe the bed is next", 1, 0, 1, 0, "printing", 20, 0, 220, 220, 20, 0, "extruder", 0, 0);
+  scene("no bed heat after 3 s: ready", 0, 1, -1, 0, "printing", 20, 0, 220, 220, 20, 0, "extruder", 0, 0, 3500);
 }
 int main() {
   see("standing cold", -1, ST_IDLE, 0, false, U("standby", 0, "extruder", 22, 22, ""));
@@ -63,5 +103,6 @@ int main() {
   see("error while homing", -1, ST_ERROR, 0, false, U("error", 1, "extruder", 60, 220, ""));
   see("other Klipper printer, layer unknown", -1, ST_PRINTING, .5, true, "{\"print_stats\":{\"state\":\"printing\",\"info\":{\"current_layer\":null}},\"machine_state_manager\":{},\"toolhead\":{\"extruder\":\"extruder\"},\"extruder\":{\"temperature\":210}}", 9000);
   heating();
+  splitBar();
   printf(bad ? "%d FAILED\n" : "all good\n", bad); return bad;
 }
